@@ -26,4 +26,20 @@ describe('Secret Detection', () => {
     expect(containsSecret('api_key = "abc12345678"')).toBe(true);
     expect(containsSecret('password: "supersecretpass"')).toBe(true);
   });
+
+  it.each([
+    'sk-' + 'aB3'.repeat(16), 'sk-proj-' + 'aB3_'.repeat(12), 'sk-ant-api03-' + 'aB3-'.repeat(20),
+    'github_pat_' + 'aB3'.repeat(27), 'gsk_' + 'aB3'.repeat(17), 'nvapi-' + 'aB3'.repeat(21), 'hf_' + 'aBc'.repeat(11) + 'd',
+    'AIza' + 'aB3-_'.repeat(7), 'GOCSPX-' + 'aB3'.repeat(9) + 'x', 'npm_' + 'aB3'.repeat(12),
+    'postgres://bob:hunter22@db.example.com/app', 'mongodb+srv://bob:hunter22@c.example.net', 'redis://:hunter22@localhost:6379'
+  ])('should detect %s', (value) => {
+    expect(containsSecret(`note: ${value} end`)).toBe(true);
+  });
+
+  it('should allow look-alikes', () => {
+    for (const text of ['postgres://localhost:5432/db', 'postgres://user:***@localhost/db', 'postgres://user:<password>@host/db',
+      'mysql://user:${DB_PASS}@host/db', 'the task-list-for-the-next-release-2026', 'npm_config_registry', 'sk-learn-pipelines-are-very-nice']) {
+      expect(containsSecret(text)).toBe(false);
+    }
+  });
 });
