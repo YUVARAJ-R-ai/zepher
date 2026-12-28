@@ -63,7 +63,7 @@ export interface VaultConfig {
 
 export interface VaultLockEntry {
   path: string;
-  sha256: string;
+  sha256?: string;        // Only in vaults made by 0.3.1 and older
   sealedAt: string;
   sealedBy?: string;
   envelopeFile: string;   // e.g. ".zepher/vault/dotenv.enc"

@@ -1,15 +1,15 @@
-# Current Context for zepher
+# Current Context for key-manager
 
 ## Project Overview
 # Project Facts
 
 Name: zepher-cli
 Language: TypeScript (ESM)
-Runtime: Node.js (>= 18.0.0)
+Runtime: Node.js (>= 20.19.0)
 Architecture: Modular Monorepo (pnpm workspaces)
 Bundler: esbuild (standalone CLI distribution)
-Testing: Vitest (15 test suites, 93 tests)
-Package Distribution: npm (zepher-cli@0.3.1)
+Testing: Vitest (21 test suites, 200 tests)
+Package Distribution: npm (zepher-cli@0.4.0)
 Supported Agent Targets: Cursor (.cursorrules, .cursor/rules/*.mdc, .cursor/mcp.json), Claude Code (CLAUDE.md, .claude.json), Gemini/Antigravity (.gemini/rules/), Windsurf (.windsurfrules), GitHub Copilot (.github/copilot-instructions.md)
 
 ## Architecture Notes
@@ -43,30 +43,31 @@ Always use TypeScript for new packages
 (No active tasks. Create one with `zepher task create <name>`)
 
 ## Recent Architecture Decisions
+- **ADR-0003: Key manager on age, with the main key in the login keyring** (Accepted)
 - **ADR-0002: Bundle CLI with esbuild for standalone npm distribution** (Accepted)
 - **ADR-0001: Use Nextjs App Router** (Proposed)
 
 ## Recent Work & Handoffs
-**Latest session handoff (2026-11-04T13-46):**
+**Latest session handoff (2026-12-28T09-37):**
 
-# Agent Handoff - 2026-11-04T13-46
+# Agent Handoff - 2026-12-28T09-37
 
 ## Objective
-Task 6: end-to-end test, verify #1, fix what breaks
+Personal keys for team vaults, version 0.4.0
 
 ## Completed
-Ran every CLI command and all 17 MCP tools over stdio from the packed tarball; fixed 5 bugs
+vault member add, remove and list; zepher key id; docs and ADR-0003 updated
 
 ## Current State
-- **Branch**: `YUVARAJ-R-ai/feat-complete-board-tasks`
+- **Branch**: `feat/key-manager`
 - **Recent Commits**:
-- `3051a0f (HEAD -> refs/heads/YUVARAJ-R-ai/feat-complete-board-tasks) fix: validate required MCP tool arguments and reject unknown tools`
-- `bd0e316 fix: exit non-zero when asset track or stash fails`
-- `45dfcf7 fix: exit non-zero when vault track, seal or unseal fails`
+- `1fa3e56 (HEAD -> refs/heads/feat/key-manager) feat(keys): add key manager, zepher run and a desktop panel interface`
+- `33f0b12 fix(vault): refuse weak passwords, stop key loss and add conflict choice`
+- `38d7e8e (refs/remotes/origin/YUVARAJ-R-ai/feat-complete-board-tasks, refs/heads/YUVARAJ-R-ai/feat-complete-board-tasks) chore(context): correct stale counts, regenerate agent files and context for final fix wave`
 
 ## Repository State
-- Branch: `YUVARAJ-R-ai/feat-complete-board-tasks`
-- Uncommitted files: 5 modified/untracked file(s)
+- Branch: `feat/key-manager`
+- Uncommitted files: 16 modified/untracked file(s)
 
 ## Next Steps
 Consult active backlog or check project goals.

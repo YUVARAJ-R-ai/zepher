@@ -2,8 +2,10 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import yaml from 'yaml';
-import { ZEPHER_DIR, VAULT_DIR, VAULT_CONFIG_FILE, VAULT_LOCKFILE } from './constants.js';
-import { VaultConfig, VaultLockfile, VaultFileType, VaultTrackedItem, VaultLockEntry } from './types.js';
+import { ZEPHER_DIR, LOCAL_DIR, VAULT_DIR, VAULT_CONFIG_FILE, VAULT_LOCKFILE } from './constants.js';
+import { VaultConfig, VaultLockfile, VaultFileType } from './types.js';
+import { acquireLock, atomicWrite, LockBusyError } from './atomic.js';
+import { parseEnvKvs, reconcileEnvFiles, Side } from './env-file.js';
 
 // --- File & Config Management ---
 
@@ -19,54 +21,89 @@ export function getVaultLockfilePath(projectRoot: string): string {
   return path.join(projectRoot, ZEPHER_DIR, VAULT_LOCKFILE);
 }
 
-export function loadVaultConfig(projectRoot: string): VaultConfig {
-  const configPath = getVaultConfigPath(projectRoot);
-  if (!fs.existsSync(configPath)) {
-    return { version: '1.0', members: [], items: [] };
-  }
+/** Errors whose text is written by us, so it is safe to show. Anything else may quote file content. */
+class VaultError extends Error {}
+
+const safeMessage = (err: any): string =>
+  err instanceof VaultError || err instanceof LockBusyError ? err.message : `unexpected problem${err?.code ? ` (${err.code})` : ''}`;
+
+/** Returns undefined when the file does not exist. A damaged or newer file is an error, never an empty list. */
+function readVaultYaml(filePath: string): any {
+  if (!fs.existsSync(filePath)) return undefined;
+  const name = path.basename(filePath);
+  let parsed: any;
   try {
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    const parsed = yaml.parse(raw);
-    return {
-      version: '1.0',
-      members: Array.isArray(parsed?.members) ? parsed.members : [],
-      items: Array.isArray(parsed?.items) ? parsed.items : []
-    };
+    parsed = yaml.parse(fs.readFileSync(filePath, 'utf-8'));
   } catch {
-    return { version: '1.0', members: [], items: [] };
+    parsed = null;
   }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new VaultError(`${name} is damaged, so nothing was changed. Bring back a good copy (for example: git checkout ${ZEPHER_DIR}/${name}) and try again.`);
+  }
+  if (parsed.version !== undefined && Number(parsed.version) !== 1) {
+    throw new VaultError(`${name} was made by a newer Zepher. Update Zepher, then try again. Nothing was changed.`);
+  }
+  return parsed;
+}
+
+/** Exists when the vault is opened with personal keys instead of a shared password. */
+export function getVaultAccessPath(projectRoot: string): string {
+  return path.join(projectRoot, ZEPHER_DIR, 'vault-access.json');
+}
+
+export function loadVaultConfig(projectRoot: string): VaultConfig {
+  const parsed = readVaultYaml(getVaultConfigPath(projectRoot));
+  return {
+    version: '1.0',
+    members: Array.isArray(parsed?.members) ? parsed.members : [],
+    items: Array.isArray(parsed?.items) ? parsed.items : []
+  };
 }
 
 export function saveVaultConfig(projectRoot: string, config: VaultConfig): void {
-  const configPath = getVaultConfigPath(projectRoot);
-  const dir = path.dirname(configPath);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(configPath, yaml.stringify(config), 'utf-8');
+  atomicWrite(getVaultConfigPath(projectRoot), yaml.stringify(config));
 }
 
 export function loadVaultLockfile(projectRoot: string): VaultLockfile {
-  const lockfilePath = getVaultLockfilePath(projectRoot);
-  if (!fs.existsSync(lockfilePath)) {
-    return { version: '1.0', files: {} };
-  }
-  try {
-    const raw = fs.readFileSync(lockfilePath, 'utf-8');
-    const parsed = yaml.parse(raw);
-    return {
-      version: '1.0',
-      files: parsed?.files || {}
-    };
-  } catch {
-    return { version: '1.0', files: {} };
-  }
+  return { version: '1.0', files: readVaultYaml(getVaultLockfilePath(projectRoot))?.files || {} };
 }
 
 export function saveVaultLockfile(projectRoot: string, lockfile: VaultLockfile): void {
-  const lockfilePath = getVaultLockfilePath(projectRoot);
-  const dir = path.dirname(lockfilePath);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(lockfilePath, yaml.stringify(lockfile), 'utf-8');
+  atomicWrite(getVaultLockfilePath(projectRoot), yaml.stringify(lockfile));
 }
+
+// --- Local state: what this computer last sealed or opened. Never shared. ---
+
+type LocalState = Record<string, { sha256: string; sealedAt: string }>;
+
+const localDir = (projectRoot: string): string => path.join(projectRoot, ZEPHER_DIR, LOCAL_DIR);
+
+function loadLocalState(projectRoot: string): LocalState {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(localDir(projectRoot), 'vault-state.json'), 'utf-8')) || {};
+  } catch {
+    return {}; // Only used to tell whether a file changed; without it the file counts as changed.
+  }
+}
+
+function saveLocalState(projectRoot: string, state: LocalState): void {
+  atomicWrite(path.join(localDir(projectRoot), 'vault-state.json'), JSON.stringify(state, null, 2), 0o600);
+}
+
+function withVaultLock<T>(projectRoot: string, work: () => T): T {
+  ensureGitIgnored(projectRoot, `${ZEPHER_DIR}/${LOCAL_DIR}/`);
+  const lock = acquireLock(path.join(localDir(projectRoot), 'vault.lock'));
+  try {
+    return work();
+  } finally {
+    lock.release();
+  }
+}
+
+const hasVault = (projectRoot: string): boolean =>
+  fs.existsSync(getVaultConfigPath(projectRoot)) || fs.existsSync(getVaultLockfilePath(projectRoot));
+
+const sha256 = (data: Buffer | string): string => crypto.createHash('sha256').update(data).digest('hex');
 
 // --- Git Shield: Ensure Tracked Files Are Ignored ---
 
@@ -84,6 +121,7 @@ export function ensureGitIgnored(projectRoot: string, relativePath: string): boo
     return false; // Already ignored
   }
 
+  if (content && !content.endsWith('\n')) fs.appendFileSync(gitignorePath, '\n', 'utf-8');
   const header = '\n# Zepher Vault Protected Files (Do Not Commit Plaintext)\n';
   const addition = content.includes('# Zepher Vault Protected Files') ? `${normalized}\n` : `${header}${normalized}\n`;
 
@@ -113,18 +151,24 @@ export function trackVaultFile(
     };
   }
 
-  const config = loadVaultConfig(projectRoot);
-  const existingIdx = config.items.findIndex(i => i.path === normalizedRelPath);
+  try {
+    withVaultLock(projectRoot, () => {
+      const config = loadVaultConfig(projectRoot);
+      const existingIdx = config.items.findIndex(i => i.path === normalizedRelPath);
 
-  if (existingIdx !== -1) {
-    config.items[existingIdx].type = type;
-    config.items[existingIdx].autoSeal = autoSeal;
-  } else {
-    config.items.push({ path: normalizedRelPath, type, autoSeal });
+      if (existingIdx !== -1) {
+        config.items[existingIdx].type = type;
+        config.items[existingIdx].autoSeal = autoSeal;
+      } else {
+        config.items.push({ path: normalizedRelPath, type, autoSeal });
+      }
+
+      saveVaultConfig(projectRoot, config);
+      ensureGitIgnored(projectRoot, normalizedRelPath);
+    });
+  } catch (err: any) {
+    return { success: false, message: safeMessage(err) };
   }
-
-  saveVaultConfig(projectRoot, config);
-  ensureGitIgnored(projectRoot, normalizedRelPath);
 
   return { success: true, message: `Tracked "${normalizedRelPath}" as ${type} in Zepher Vault and added to .gitignore.` };
 }
@@ -139,7 +183,8 @@ export interface EncryptedEnvelope {
   tag: string;
   salt: string;
   encryptedData: string;
-  checksum: string;
+  /** Only in vaults made by 0.3.1 and older: a fingerprint of the plain file. */
+  checksum?: string;
 }
 
 function deriveKey(passphrase: string, salt: Buffer): Buffer {
@@ -156,8 +201,6 @@ export function encryptPayload(data: Buffer | string, passphrase: string, target
   const encrypted = Buffer.concat([cipher.update(buffer), cipher.final()]);
   const tag = cipher.getAuthTag();
 
-  const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-
   return {
     version: '1.0',
     targetPath,
@@ -165,8 +208,7 @@ export function encryptPayload(data: Buffer | string, passphrase: string, target
     iv: iv.toString('hex'),
     tag: tag.toString('hex'),
     salt: salt.toString('hex'),
-    encryptedData: encrypted.toString('base64'),
-    checksum
+    encryptedData: encrypted.toString('base64')
   };
 }
 
@@ -184,144 +226,244 @@ export function decryptPayload(envelope: EncryptedEnvelope, passphrase: string):
 
 // --- Seal & Unseal Vault Files ---
 
-export function sealVault(
-  projectRoot: string,
-  passphrase: string = 'zepher-team-key'
-): { sealedCount: number; errors: string[] } {
-  const config = loadVaultConfig(projectRoot);
-  const lockfile = loadVaultLockfile(projectRoot);
-  const vaultDir = getVaultDir(projectRoot);
+/** The password old versions used when none was given. It is public, so it only serves to open old vaults. */
+export const OLD_DEFAULT_PASSPHRASE = 'zepher-team-key';
 
-  if (!fs.existsSync(vaultDir)) {
-    fs.mkdirSync(vaultDir, { recursive: true });
+function weakPassphrase(passphrase: string | undefined): string | undefined {
+  if (!passphrase || !passphrase.trim()) return 'No password given. Nothing was sealed.';
+  if (passphrase === OLD_DEFAULT_PASSPHRASE) return 'That password is printed in the public Zepher code. Choose your own. Nothing was sealed.';
+  return undefined;
+}
+
+/** The path hash keeps names apart that differ only in punctuation, such as a/.env and a.env. */
+function envelopeName(relPath: string): string {
+  const readable = relPath.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+  return `${readable}-${sha256(relPath).slice(0, 8)}`;
+}
+
+const toPosix = (p: string): string => p.replace(/\\/g, '/');
+
+/** Full path of a project file, refusing anything that would land outside the project. */
+function resolveInside(projectRoot: string, relPath: string): string {
+  const rel = toPosix(relPath);
+  const root = fs.realpathSync(projectRoot);
+  const full = path.resolve(root, rel);
+  let parent = path.dirname(full);
+  while (!fs.existsSync(parent)) parent = path.dirname(parent);
+  const outside = (p: string): boolean => p !== root && !p.startsWith(root + path.sep);
+  if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel) || full === root || outside(full)
+    || outside(fs.realpathSync(parent)) || rel.split('/').some(part => part.toLowerCase() === '.git')) {
+    throw new VaultError('it points outside the project, so it was skipped. Someone may have tampered with this vault.');
   }
+  return full;
+}
+
+function openEnvelope(projectRoot: string, relPath: string, envelopeFile: string, passphrases: string[]): Buffer {
+  const envelopePath = resolveInside(projectRoot, envelopeFile);
+  if (!fs.existsSync(envelopePath)) throw new VaultError(`its locked copy (${envelopeFile}) is missing.`);
+  let envelope: EncryptedEnvelope;
+  try {
+    envelope = JSON.parse(fs.readFileSync(envelopePath, 'utf-8'));
+  } catch {
+    throw new VaultError(`its locked copy (${envelopeFile}) is damaged.`);
+  }
+  if (toPosix(String(envelope?.targetPath)) !== toPosix(relPath)) {
+    throw new VaultError(`its locked copy was replaced by "${envelope?.targetPath}" (a bug in old versions). Run "zepher vault seal" on a computer that still has ${relPath}.`);
+  }
+  for (const passphrase of passphrases) {
+    try {
+      return decryptPayload(envelope, passphrase);
+    } catch { /* Wrong password or damaged: try the next one. */ }
+  }
+  throw new VaultError('the password is wrong or the locked copy is damaged.');
+}
+
+/** Copies a vault made by 0.3.1 or older aside before its files change shape. */
+function backupLegacyVault(projectRoot: string, lockfile: VaultLockfile): void {
+  if (!Object.values(lockfile.files).some(e => e.sha256)) return;
+  const dir = path.join(localDir(projectRoot), `vault-backup-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const from of [getVaultConfigPath(projectRoot), getVaultLockfilePath(projectRoot), getVaultDir(projectRoot)]) {
+    if (fs.existsSync(from)) fs.cpSync(from, path.join(dir, path.basename(from)), { recursive: true });
+  }
+}
+
+/** Saves the new list, then removes locked copies that only the old list used. */
+function swapLockfile(projectRoot: string, before: string[], lockfile: VaultLockfile): void {
+  for (const entry of Object.values(lockfile.files)) delete entry.sha256;
+  saveVaultLockfile(projectRoot, lockfile);
+  const used = new Set(Object.values(lockfile.files).map(e => toPosix(e.envelopeFile)));
+  const vaultPrefix = `${ZEPHER_DIR}/${VAULT_DIR}/`;
+  for (const old of before.map(toPosix)) {
+    if (used.has(old) || !old.startsWith(vaultPrefix)) continue;
+    try { fs.rmSync(resolveInside(projectRoot, old), { force: true }); } catch { /* An unused copy is harmless. */ }
+  }
+}
+
+export function sealVault(projectRoot: string, passphrase: string): { sealedCount: number; errors: string[] } {
+  const weak = weakPassphrase(passphrase);
+  if (weak) return { sealedCount: 0, errors: [weak] };
+  if (!hasVault(projectRoot)) return { sealedCount: 0, errors: [] };
 
   let sealedCount = 0;
   const errors: string[] = [];
+  try {
+    withVaultLock(projectRoot, () => {
+      const config = loadVaultConfig(projectRoot);
+      const lockfile = loadVaultLockfile(projectRoot);
+      const state = loadLocalState(projectRoot);
+      const before = Object.values(lockfile.files).map(e => e.envelopeFile);
+      backupLegacyVault(projectRoot, lockfile);
 
-  for (const item of config.items) {
-    const fullPath = path.join(projectRoot, item.path);
-    if (!fs.existsSync(fullPath)) {
-      errors.push(`Missing source file: ${item.path}`);
-      continue;
-    }
-
-    try {
-      const data = fs.readFileSync(fullPath);
-      const envelope = encryptPayload(data, passphrase, item.path);
-      const safeName = item.path.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') + '.enc';
-      const envelopePath = path.join(vaultDir, safeName);
-
-      fs.writeFileSync(envelopePath, JSON.stringify(envelope, null, 2), 'utf-8');
-
-      lockfile.files[item.path] = {
-        path: item.path,
-        sha256: envelope.checksum,
-        sealedAt: new Date().toISOString(),
-        envelopeFile: path.relative(projectRoot, envelopePath)
-      };
-
-      sealedCount++;
-    } catch (err: any) {
-      errors.push(`Failed to seal ${item.path}: ${err.message}`);
-    }
+      for (const item of config.items) {
+        const fullPath = path.join(projectRoot, item.path);
+        if (!fs.existsSync(fullPath)) {
+          errors.push(`Missing source file: ${item.path}`);
+          continue;
+        }
+        const known = state[item.path];
+        const current = lockfile.files[item.path];
+        if (known && current && known.sealedAt !== current.sealedAt) {
+          errors.push(`${item.path}: the vault has a newer version that you have not opened. Run "zepher vault unseal" first.`);
+          continue;
+        }
+        try {
+          const data = fs.readFileSync(fullPath);
+          const envelopeFile = `${ZEPHER_DIR}/${VAULT_DIR}/${envelopeName(item.path)}.enc`;
+          atomicWrite(path.join(projectRoot, envelopeFile), JSON.stringify(encryptPayload(data, passphrase, item.path), null, 2));
+          const sealedAt = new Date().toISOString();
+          lockfile.files[item.path] = { path: item.path, sealedAt, envelopeFile };
+          state[item.path] = { sha256: sha256(data), sealedAt };
+          sealedCount++;
+        } catch (err: any) {
+          errors.push(`Failed to seal ${item.path}: ${safeMessage(err)}`);
+        }
+      }
+      if (sealedCount === 0) return;
+      swapLockfile(projectRoot, before, lockfile);
+      saveLocalState(projectRoot, state);
+    });
+  } catch (err: any) {
+    return { sealedCount: 0, errors: [...errors, safeMessage(err)] };
   }
-
-  saveVaultLockfile(projectRoot, lockfile);
   return { sealedCount, errors };
 }
 
+/**
+ * Changes the vault password without touching the plain files. All or nothing:
+ * new copies go beside the old ones, and one swap of the lockfile makes them count.
+ */
+export function resealVault(
+  projectRoot: string,
+  oldPassphrases: string[],
+  newPassphrase: string
+): { resealedCount: number; errors: string[] } {
+  const weak = weakPassphrase(newPassphrase);
+  if (weak) return { resealedCount: 0, errors: [weak] };
+  if (!hasVault(projectRoot)) return { resealedCount: 0, errors: ['This project has no vault.'] };
+  const errors: string[] = [];
+  try {
+    return withVaultLock(projectRoot, () => {
+      const lockfile = loadVaultLockfile(projectRoot);
+      const state = loadLocalState(projectRoot);
+      const before = Object.values(lockfile.files).map(e => e.envelopeFile);
+      const opened = new Map<string, Buffer>();
+      for (const [relPath, entry] of Object.entries(lockfile.files)) {
+        try {
+          opened.set(relPath, openEnvelope(projectRoot, relPath, entry.envelopeFile, oldPassphrases));
+        } catch (err: any) {
+          errors.push(`${relPath}: ${safeMessage(err)}`);
+        }
+      }
+      if (errors.length > 0) return { resealedCount: 0, errors };
+      backupLegacyVault(projectRoot, lockfile);
+      for (const [relPath, data] of opened) {
+        const entry = lockfile.files[relPath];
+        const base = `${ZEPHER_DIR}/${VAULT_DIR}/${envelopeName(relPath)}`;
+        const envelopeFile = toPosix(entry.envelopeFile) === `${base}.enc` ? `${base}-b.enc` : `${base}.enc`;
+        atomicWrite(path.join(projectRoot, envelopeFile), JSON.stringify(encryptPayload(data, newPassphrase, relPath), null, 2));
+        const sealedAt = new Date().toISOString();
+        if (state[relPath]?.sealedAt === entry.sealedAt) state[relPath].sealedAt = sealedAt;
+        lockfile.files[relPath] = { ...entry, sealedAt, envelopeFile };
+      }
+      swapLockfile(projectRoot, before, lockfile);
+      saveLocalState(projectRoot, state);
+      return { resealedCount: opened.size, errors };
+    });
+  } catch (err: any) {
+    return { resealedCount: 0, errors: [safeMessage(err)] };
+  }
+}
+
+export interface VaultConflict {
+  path: string;
+  /** Names of keys that differ; empty when the file is not an .env and differs as a whole. */
+  keys: string[];
+}
+
+/** Picks a side for one key, or for a whole file when `key` is undefined. */
+export type ConflictChooser = (filePath: string, key?: string) => Side | undefined;
+
+/** A file with a conflict that `choose` does not settle is left exactly as it is. */
 export function unsealVault(
   projectRoot: string,
-  passphrase: string = 'zepher-team-key'
-): { unsealedCount: number; errors: string[] } {
-  const lockfile = loadVaultLockfile(projectRoot);
-  let unsealedCount = 0;
+  passphrase: string,
+  choose: ConflictChooser = () => undefined
+): { unsealedCount: number; errors: string[]; conflicts: VaultConflict[] } {
   const errors: string[] = [];
+  const conflicts: VaultConflict[] = [];
+  let unsealedCount = 0;
+  if (!passphrase) return { unsealedCount, errors: ['No password given. Nothing was opened.'], conflicts };
+  if (!hasVault(projectRoot)) return { unsealedCount, errors, conflicts };
 
-  for (const [relPath, entry] of Object.entries(lockfile.files)) {
-    const envelopePath = path.join(projectRoot, entry.envelopeFile);
-    if (!fs.existsSync(envelopePath)) {
-      errors.push(`Missing envelope file: ${entry.envelopeFile}`);
-      continue;
-    }
-
-    try {
-      const raw = fs.readFileSync(envelopePath, 'utf-8');
-      const envelope: EncryptedEnvelope = JSON.parse(raw);
-      const decrypted = decryptPayload(envelope, passphrase);
-
-      const destPath = path.join(projectRoot, relPath);
-      const destDir = path.dirname(destPath);
-      if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
-
-      // If it's an environment file and already exists, perform smart K-V reconciliation!
-      if (relPath.endsWith('.env') || relPath.includes('.env.')) {
-        if (fs.existsSync(destPath)) {
-          const existingContent = fs.readFileSync(destPath, 'utf-8');
-          const incomingContent = decrypted.toString('utf-8');
-          const { merged } = reconcileEnvFiles(existingContent, incomingContent);
-          fs.writeFileSync(destPath, merged, 'utf-8');
-        } else {
-          fs.writeFileSync(destPath, decrypted);
+  try {
+    withVaultLock(projectRoot, () => {
+      const lockfile = loadVaultLockfile(projectRoot);
+      const state = loadLocalState(projectRoot);
+      for (const [relPath, entry] of Object.entries(lockfile.files)) {
+        try {
+          const destPath = resolveInside(projectRoot, relPath);
+          const incoming = openEnvelope(projectRoot, relPath, entry.envelopeFile, [passphrase]);
+          const exists = fs.existsSync(destPath);
+          const local = exists ? fs.readFileSync(destPath) : undefined;
+          let result = incoming;
+          if (local && !local.equals(incoming)) {
+            if (relPath.endsWith('.env') || relPath.includes('.env.')) {
+              const pick = (key: string): Side | undefined => choose(relPath, key);
+              const { merged, conflicts: keys } = reconcileEnvFiles(local.toString('utf-8'), incoming.toString('utf-8'), pick);
+              if (keys.some(key => !pick(key))) {
+                conflicts.push({ path: relPath, keys });
+                continue;
+              }
+              result = Buffer.from(merged, 'utf-8');
+            } else {
+              const side = choose(relPath);
+              if (!side) {
+                conflicts.push({ path: relPath, keys: [] });
+                continue;
+              }
+              if (side === 'local') result = local;
+            }
+          }
+          if (!local || !local.equals(result)) {
+            if (fs.lstatSync(destPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+              throw new VaultError('it is a link to another file. Open the vault where the real file is.');
+            }
+            atomicWrite(destPath, result, 0o600);
+          }
+          fs.chmodSync(destPath, 0o600); // Does nothing on drives without file permissions.
+          state[relPath] = { sha256: sha256(incoming), sealedAt: entry.sealedAt };
+          unsealedCount++;
+        } catch (err: any) {
+          errors.push(`Failed to unseal ${relPath}: ${safeMessage(err)}`);
         }
-      } else {
-        fs.writeFileSync(destPath, decrypted);
       }
-
-      unsealedCount++;
-    } catch (err: any) {
-      errors.push(`Failed to unseal ${relPath}: ${err.message}`);
-    }
+      saveLocalState(projectRoot, state);
+    });
+  } catch (err: any) {
+    errors.push(safeMessage(err));
   }
-
-  return { unsealedCount, errors };
-}
-
-// --- Smart .env Key-Value Reconciliation ---
-
-export function parseEnvKvs(content: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const lines = content.split('\n');
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eqIdx = trimmed.indexOf('=');
-    if (eqIdx !== -1) {
-      const key = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim();
-      map.set(key, val);
-    }
-  }
-  return map;
-}
-
-export function reconcileEnvFiles(localContent: string, incomingContent: string): { merged: string; conflicts: string[] } {
-  const localMap = parseEnvKvs(localContent);
-  const incomingMap = parseEnvKvs(incomingContent);
-  const conflicts: string[] = [];
-
-  const mergedMap = new Map<string, string>(localMap);
-
-  for (const [key, incVal] of incomingMap.entries()) {
-    if (mergedMap.has(key)) {
-      const locVal = mergedMap.get(key)!;
-      if (locVal !== incVal) {
-        conflicts.push(key);
-        // Keep local value, but note conflict
-      }
-    } else {
-      mergedMap.set(key, incVal);
-    }
-  }
-
-  // Format merged output cleanly
-  let output = `# Environment Variables (Reconciled by Zepher Vault)\n`;
-  for (const [k, v] of mergedMap.entries()) {
-    output += `${k}=${v}\n`;
-  }
-
-  return { merged: output, conflicts };
+  return { unsealedCount, errors, conflicts };
 }
 
 // --- AI Context Guard: Generate Safe .env Signatures ---
@@ -355,23 +497,7 @@ export function generateSafeEnvSchema(envContent: string): string {
 // --- Pre-Commit Dirty Shield ---
 
 export function checkVaultDirtyStatus(projectRoot: string): { isDirty: boolean; dirtyFiles: string[] } {
-  const config = loadVaultConfig(projectRoot);
-  const lockfile = loadVaultLockfile(projectRoot);
-  const dirtyFiles: string[] = [];
-
-  for (const item of config.items) {
-    const fullPath = path.join(projectRoot, item.path);
-    if (!fs.existsSync(fullPath)) continue;
-
-    const data = fs.readFileSync(fullPath);
-    const currentSha = crypto.createHash('sha256').update(data).digest('hex');
-    const lockedEntry = lockfile.files[item.path];
-
-    if (!lockedEntry || lockedEntry.sha256 !== currentSha) {
-      dirtyFiles.push(item.path);
-    }
-  }
-
+  const dirtyFiles = getVaultItemStatuses(projectRoot).filter(i => i.fileExists && i.state !== 'sync').map(i => i.path);
   return { isDirty: dirtyFiles.length > 0, dirtyFiles };
 }
 
@@ -389,6 +515,7 @@ export interface VaultItemStatus {
 
 export function getVaultItemStatuses(projectRoot: string): VaultItemStatus[] {
   const lockfile = loadVaultLockfile(projectRoot);
+  const local = loadLocalState(projectRoot);
   return loadVaultConfig(projectRoot).items.map((item) => {
     const fullPath = path.join(projectRoot, item.path);
     // Directories and globs are not regular files, so they count as not on disk.
@@ -401,8 +528,9 @@ export function getVaultItemStatuses(projectRoot: string): VaultItemStatus[] {
       // Plaintext gone: only sealed if the encrypted envelope still exists.
       state = fs.existsSync(path.join(projectRoot, entry.envelopeFile)) ? 'sealed' : 'unsealed';
     } else {
-      const sha = crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
-      state = sha === entry.sha256 ? 'sync' : 'dirty';
+      // Old vaults carry the fingerprint in the shared list; new ones keep it on this computer only.
+      const known = local[item.path]?.sealedAt === entry.sealedAt ? local[item.path].sha256 : entry.sha256;
+      state = sha256(fs.readFileSync(fullPath)) === known ? 'sync' : 'dirty';
     }
     return { path: item.path, type: item.type, state, fileExists, sealedAt: entry?.sealedAt };
   });

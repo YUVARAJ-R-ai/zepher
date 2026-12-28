@@ -4,10 +4,11 @@ import path from 'path';
 import os from 'os';
 import { 
   encryptPayload, decryptPayload, 
-  reconcileEnvFiles, generateSafeEnvSchema,
+  generateSafeEnvSchema,
   trackVaultFile, sealVault, unsealVault, checkVaultDirtyStatus,
   getVaultItemStatuses, loadVaultConfig, saveVaultConfig
 } from './vault.js';
+import { reconcileEnvFiles } from './env-file.js';
 import { trackAsset, stashLocalAsset, restoreLocalAsset, getAssetStatuses } from './assets.js';
 
 describe('Zepher Team Vault & Asset Hub', () => {
@@ -28,7 +29,6 @@ describe('Zepher Team Vault & Asset Hub', () => {
 
     expect(envelope.algorithm).toBe('aes-256-gcm');
     expect(envelope.encryptedData).not.toBe(rawData);
-    expect(envelope.checksum).toBeDefined();
 
     const decrypted = decryptPayload(envelope, passphrase);
     expect(decrypted.toString('utf-8')).toBe(rawData);

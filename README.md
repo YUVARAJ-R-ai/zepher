@@ -203,20 +203,33 @@ Safely share team secrets, environment configurations, and sensitive credentials
 # 1. Track a private file (automatically added to .gitignore)
 zepher vault track .env.production --type secret
 
-# 2. Seal into encrypted envelope (.zepher/vault/vault.enc)
-zepher vault seal --passphrase "$TEAM_SECRET_KEY"
+# 2. Seal into encrypted envelopes in .zepher/vault/ (asks for the password, or reads ZEPHER_VAULT_KEY)
+zepher vault seal
 
 # 3. Teammates unseal in their working directory
-zepher vault unseal --passphrase "$TEAM_SECRET_KEY"
+zepher vault unseal
 
 # 4. Check status of tracked vault items
 zepher vault status
 ```
 
-- **Smart 3-Way `.env` Reconciliation:** Unsealing an updated team `.env` **never** overwrites a developer's local overrides (e.g. `PORT=3001` or `DEBUG=true`). Zepher performs an intelligent key-level merge.
+- **Smart 3-Way `.env` Reconciliation:** Unsealing adds new team keys and keeps your comments and order. When a key differs, Zepher shows its name and changes nothing in that file until you choose: `--keep local` or `--keep incoming`.
+- **No built-in password:** Sealing needs a password of your own. Re-lock a vault made by an old version without one with `zepher vault reseal --old-default`.
 - **AI Context Masking:** Zepher automatically detects secrets and generates safe placeholder schema masks (e.g., `DATABASE_URL="postgresql://user:***@localhost:5432/db"`) so agents know the environment shape without exposing credentials to LLM prompts.
 
-### 2. 📦 Asset Hub (`zepher asset`)
+### 2. 🗝️ Key Manager (`zepher key`, `zepher run`)
+Keep your own API keys in one place, for all projects (global) or for one, and use them without a plain `.env`.
+
+```bash
+zepher key setup                      # main key goes in your login keyring; offers a backup
+zepher key add OPENAI_API_KEY         # asks for the value, hidden (add --global for all projects)
+zepher run -- npm start               # the program gets the project's keys, nothing is written to disk
+zepher key allow OPENAI_API_KEY --agents claude
+```
+
+See [docs/keys.md](docs/keys.md), and [docs/os-rise-integration.md](docs/os-rise-integration.md) for desktop panels.
+
+### 3. 📦 Asset Hub (`zepher asset`)
 Manage database seeds, mock payloads, binaries, and heavy test fixtures without bloating Git.
 
 ```bash
@@ -358,9 +371,17 @@ All standalone developer commands are invoked via the `zepher` CLI executable. C
 | Command | Options / Arguments | Description |
 |---|---|---|
 | `zepher vault track <path>` | `[-t, --type <type>]` | Track private configuration or secret (`secret`, `seed`, `binary`, `doc`) and automatically guard in `.gitignore`. |
-| `zepher vault seal` | `[-p, --passphrase <key>]` | Encrypt all tracked files into AES-256-GCM encrypted envelopes in `.zepher/vault/*.enc`. |
-| `zepher vault unseal` | `[-p, --passphrase <key>]` | Decrypt vault files into workspace with 3-way non-destructive merge to protect local edits. |
+| `zepher vault seal` | `[-p, --passphrase <key>]` | Encrypt all tracked files into AES-256-GCM encrypted envelopes in `.zepher/vault/*.enc`. Without `-p`: `ZEPHER_VAULT_KEY`, then a hidden prompt. |
+| `zepher vault unseal` | `[-p, --passphrase <key>]`<br>`[--keep local\|incoming]` | Decrypt vault files into the workspace. Lists keys that differ and lets you choose. |
+| `zepher vault reseal` | `[--old-default]`<br>`[-p, --passphrase <key>]` | Change the vault password, or re-lock an old vault that had none. |
+| `zepher vault member` | `add`, `remove`, `list` | Open the vault with one key per person instead of a shared password. See [docs/keys.md](docs/keys.md). |
 | `zepher vault status` | — | Inspect tracked files, seal state, and unsealed dirty modifications. |
+
+### 🗝️ Key Manager
+| Command | Options / Arguments | Description |
+|---|---|---|
+| `zepher key <command>` | `[--global]`, `[--json]` | `setup`, `add`, `list`, `replace`, `remove`, `allow`, `approve`, `import`, `status`, `watch`, `backup`, `restore`, `repair`, `uninstall`. |
+| `zepher run -- <command>` | `[--keys A,B]`, `[--global]` | Run a program with saved keys in its environment. |
 
 ### 📦 Asset Hub (`zepher asset`)
 | Command | Options / Arguments | Description |
@@ -410,6 +431,9 @@ When running via `zepher mcp`, Zepher exposes **17 structured tools** adhering t
 | `zepher_generate_handoff` | `projectRoot` (string, required) | Text string: Handoff file path (e.g. `.zepher/handoffs/2026-09-10T12-00.md`) | Synthesize an actionable handoff snapshot capturing current git branch, uncommitted diffs, and remaining tasks. |
 | `zepher_vault_status` | `projectRoot` (string, required) | JSON array: `[{ path, type, state, fileExists, sealedAt? }]` | Report sealed/unsealed/dirty/sync state of tracked vault items. Never includes secret values. |
 | `zepher_asset_list` | `projectRoot` (string, required) | JSON array: `[{ path, sha256, size, storage, location, blobPresent }]` | List assets in `assets.lock.yaml` with storage backend and whether the local blob exists. |
+| `zepher_key_list` | `projectRoot` (string, required) | JSON array: `[{ name, scope, ageDays, agents }]` | Names of global and project keys. Never values. |
+| `zepher_key_status` | `projectRoot` (string, required) | JSON: `{ state, counts }` | Whether the key manager is set up and unlocked. |
+| `zepher_run_with_keys` | `projectRoot` (string, required)<br>`command` (string[], required)<br>`keys` (string[], optional)<br>`timeoutSeconds` (number, optional) | JSON: `{ exitCode, signal, timedOut }` | Run a program with keys this agent is allowed to use. Its output is never returned. |
 | `zepher_get_workflow` | `projectRoot` (string, required)<br>`name` (string, optional) | JSON: workflow progress `{ workflow, completed, next }`, or the list of workflows when `name` is omitted | Read a built-in workflow's phases, validation commands and current progress. Never runs validation commands. |
 
 ### 2. Autonomous Agent Lifecycle Protocol (`AGENTS.md`)
@@ -502,6 +526,7 @@ Zepher is built as a modular TypeScript monorepo powered by **pnpm workspaces**:
 - `@zepher/rules`: Engineering rule management, priority sorting, and glob matching.
 - `@zepher/skills`: Skill package manager, lockfile engine, skill harvester, and universal symlinking.
 - `@zepher/memory`: Persistent facts, secret scanning, and semantic lookup.
+- `@zepher/keys`: Global and project keys, encryption (age), login keyring.
 - `@zepher/mcp`: Stdio Model Context Protocol server (v2 tools).
 - `@zepher/integrations`: Connectors for Graphify, ECC, and codebase-memory.
 

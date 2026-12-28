@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { 
@@ -5,7 +6,7 @@ import {
   addRule, listAllRules, removeRule,
   addHook, listAllHooks, removeHook, installGitHooks, uninstallGitHooks,
   runHooks, resolveUnifiedState, VALID_HOOK_STAGES,
-  trackVaultFile, sealVault, unsealVault, loadVaultConfig, loadVaultLockfile, checkVaultDirtyStatus,
+  trackVaultFile, sealVault, unsealVault, resealVault, getVaultItemStatuses, getVaultAccessPath, OLD_DEFAULT_PASSPHRASE,
   trackAsset, stashLocalAsset, restoreLocalAsset
 } from '@zepher/core';
 import { saveMemory, searchMemory } from '@zepher/memory';
@@ -22,13 +23,14 @@ import {
 } from '@zepher/skills';
 import { listWorkflows, getWorkflowProgress, completePhase, resetWorkflow } from '@zepher/workflows';
 import { runIntegrationTui } from './tui.js';
+import { hiddenPrompt } from './prompt.js';
 
 const program = new Command();
 
 program
   .name('zepher')
   .description('Persistent context, memory & universal agent environment manager')
-  .version('0.3.1');
+  .version('0.4.0');
 
 // Init
 program
@@ -802,6 +804,10 @@ agent.command('bootstrap').action(() => {
   bootstrapAgent(process.cwd());
 });
 
+// Listed for --help only. bin/zepher.js sends these to their own bundle, so this one works without the keys package.
+program.command('key').description('Manage global and project keys (see: zepher key --help)');
+program.command('run').description('Run a program with keys, without a plain .env (see: zepher run --help)');
+
 // Vault Command Group
 const vaultCmd = program.command('vault').description('Manage encrypted team secrets, database seeds, and private configs');
 
@@ -820,62 +826,172 @@ vaultCmd
     }
   });
 
+/** Loaded only for vaults with personal keys. Errors are cleaned so they never quote file content. */
+async function withKeys<T>(work: (keys: typeof import('@zepher/keys')) => Promise<T>): Promise<T> {
+  let keys: typeof import('@zepher/keys');
+  try {
+    keys = await import('@zepher/keys');
+  } catch {
+    throw new Error('Keys unavailable: the key manager could not be loaded.');
+  }
+  return work(keys).catch(err => { throw keys.toKeyError(err); });
+}
+
+/**
+ * Your personal key when the vault has members. Otherwise -p, then ZEPHER_VAULT_KEY, then a hidden prompt.
+ * An empty value stops here instead of moving on to the next.
+ */
+async function vaultPassphrase(opts: { passphrase?: string }, confirm: boolean): Promise<string> {
+  if (fs.existsSync(getVaultAccessPath(process.cwd()))) {
+    if (opts.passphrase !== undefined) throw new Error('This vault uses personal keys, not a password. Leave out -p.');
+    return withKeys(keys => keys.openVaultPassword(process.cwd()));
+  }
+  if (opts.passphrase !== undefined) {
+    if (!opts.passphrase.trim()) throw new Error('The password given with -p is empty. Is the variable you used set?');
+    console.error(chalk.yellow('Note: -p leaves the password in your shell history. Leave it out to type it hidden, or set ZEPHER_VAULT_KEY.'));
+    return opts.passphrase;
+  }
+  const fromEnv = process.env.ZEPHER_VAULT_KEY;
+  if (fromEnv !== undefined) {
+    if (!fromEnv.trim()) throw new Error('ZEPHER_VAULT_KEY is set but empty.');
+    return fromEnv;
+  }
+  return hiddenPrompt('Vault password:', confirm, 'set ZEPHER_VAULT_KEY');
+}
+
+/** Runs a vault command; a problem is shown in plain words and exits 1. */
+const vaultAction = <T>(work: (opts: T) => Promise<void> | void) => async (opts: T): Promise<void> => {
+  try {
+    await work(opts);
+  } catch (e: any) {
+    console.error(chalk.red(`✗ ${e.message}`));
+    process.exitCode = 1;
+  }
+};
+
+function reportVaultErrors(errors: string[]): void {
+  if (errors.length === 0) return;
+  errors.forEach(e => console.error(chalk.red(`  • ${e}`)));
+  process.exitCode = 1;
+}
+
 vaultCmd
   .command('seal')
   .description('Encrypt all tracked vault files into .zepher/vault/*.enc')
-  .option('-p, --passphrase <key>', 'Passphrase or key to encrypt envelope')
-  .action((opts) => {
-    if (!opts.passphrase) console.error(chalk.yellow('Warning: no -p given; using the default key, which is public and gives no real protection.'));
-    const res = sealVault(process.cwd(), opts.passphrase ?? 'zepher-team-key');
+  .option('-p, --passphrase <key>', 'Vault password (safer: leave out and type it, or set ZEPHER_VAULT_KEY)')
+  .action(vaultAction(async (opts: { passphrase?: string }) => {
+    const res = sealVault(process.cwd(), await vaultPassphrase(opts, true));
     if (res.sealedCount > 0) {
       console.log(chalk.bold.green(`✓ Successfully sealed and encrypted ${res.sealedCount} vault file(s).`));
     }
-    if (res.errors.length > 0) {
-      res.errors.forEach(e => console.error(chalk.red(`  • ${e}`)));
-      process.exitCode = 1;
+    reportVaultErrors(res.errors);
+  }));
+
+vaultCmd
+  .command('reseal')
+  .description('Change the vault password, or re-lock an old vault that had no real password')
+  .option('--old-default', 'The vault was sealed by an old version without a password, or with an empty one')
+  .option('-p, --passphrase <key>', 'New vault password (safer: leave out and type it, or set ZEPHER_VAULT_KEY)')
+  .action(vaultAction(async (opts: { oldDefault?: boolean; passphrase?: string }) => {
+    if (fs.existsSync(getVaultAccessPath(process.cwd()))) throw new Error('This vault uses personal keys, so it has no password to change. See: zepher vault member --help');
+    const old = opts.oldDefault ? [OLD_DEFAULT_PASSPHRASE, ''] : [await hiddenPrompt('Current vault password:', false, 'use --old-default if the old vault had no password')];
+    const res = resealVault(process.cwd(), old, await vaultPassphrase(opts, true));
+    if (res.resealedCount > 0) {
+      console.log(chalk.bold.green(`✓ Re-locked ${res.resealedCount} vault file(s) with the new password.`));
+      if (opts.oldDefault) console.log(chalk.yellow('If the old vault was ever shared or pushed, treat its keys as leaked and replace them.'));
     }
-  });
+    reportVaultErrors(res.errors);
+  }));
 
 vaultCmd
   .command('unseal')
   .description('Decrypt vault files into working directory')
-  .option('-p, --passphrase <key>', 'Passphrase or key to decrypt envelope')
-  .action((opts) => {
-    if (!opts.passphrase) console.error(chalk.yellow('Warning: no -p given; using the default key, which is public and gives no real protection.'));
-    const res = unsealVault(process.cwd(), opts.passphrase ?? 'zepher-team-key');
-    if (res.unsealedCount > 0) {
-      console.log(chalk.bold.green(`✓ Successfully unsealed ${res.unsealedCount} vault file(s).`));
+  .option('-p, --passphrase <key>', 'Vault password (safer: leave out and type it, or set ZEPHER_VAULT_KEY)')
+  .option('--keep <side>', 'When a key differs, keep "local" or take "incoming" for all of them')
+  .action(vaultAction(async (opts: { passphrase?: string; keep?: string }) => {
+    const { keep } = opts;
+    if (keep !== undefined && keep !== 'local' && keep !== 'incoming') throw new Error('--keep must be "local" or "incoming".');
+    const passphrase = await vaultPassphrase(opts, false);
+    const root = process.cwd();
+    let res = unsealVault(root, passphrase, () => keep);
+    let count = res.unsealedCount;
+    if (res.conflicts.length > 0 && process.stdin.isTTY) {
+      const { select } = await import('@inquirer/prompts');
+      const chosen = new Map<string, 'local' | 'incoming'>();
+      for (const { path: file, keys } of res.conflicts) {
+        for (const key of keys.length > 0 ? keys : [undefined]) {
+          chosen.set(`${file}\0${key ?? ''}`, await select({
+            message: key ? `${file}: ${key} is different here and in the vault. Which one?` : `${file} is different here and in the vault. Which one?`,
+            choices: [{ name: 'Keep mine', value: 'local' as const }, { name: 'Take the one from the vault', value: 'incoming' as const }]
+          }));
+        }
+      }
+      res = unsealVault(root, passphrase, (file, key) => chosen.get(`${file}\0${key ?? ''}`) ?? 'local');
+      count = res.unsealedCount;
     }
-    if (res.errors.length > 0) {
-      res.errors.forEach(e => console.error(chalk.red(`  • ${e}`)));
+    if (count > 0) console.log(chalk.bold.green(`✓ Successfully unsealed ${count} vault file(s).`));
+    for (const { path: file, keys } of res.conflicts) {
+      console.error(chalk.yellow(`! ${file} was left as it is. Different here and in the vault: ${keys.join(', ') || 'the whole file'}`));
+    }
+    if (res.conflicts.length > 0) {
+      console.error('Run again with --keep local (keep yours) or --keep incoming (take the vault\'s).');
       process.exitCode = 1;
     }
-  });
+    reportVaultErrors(res.errors);
+  }));
+
+const memberCmd = vaultCmd.command('member').description('Open the vault with a personal key each, instead of one shared password');
+
+memberCmd
+  .command('list')
+  .description('Show who can open this vault')
+  .action(vaultAction(() => withKeys(async keys => {
+    const members = keys.listMembers(process.cwd());
+    if (members.length === 0) console.log('This vault has no members. It uses a shared password.');
+    for (const m of members) console.log(`  • ${m.name}  ${m.publicKey}`);
+  })));
+
+memberCmd
+  .command('add <name> <publicKey>')
+  .description('Let someone open this vault. They get their public key with: zepher key id')
+  .option('--me <name>', 'Your own name in the list, used the first time', 'owner')
+  .action(async (name: string, publicKey: string, opts: { me: string }) => vaultAction(async () => {
+    const root = process.cwd();
+    // The first member switches the vault away from its shared password, so that one is needed once.
+    const current = fs.existsSync(getVaultAccessPath(root)) ? undefined : await vaultPassphrase({}, false);
+    const members = await withKeys(keys => keys.addMember(root, { name, publicKey }, { me: opts.me, currentPassword: current }));
+    console.log(chalk.bold.green(`✓ ${name} can open this vault now.`), `Members: ${members.map(m => m.name).join(', ')}`);
+    if (current !== undefined) console.log(chalk.yellow('The shared password no longer opens this version. Everyone needs a Zepher with "vault member".'));
+  })(undefined));
+
+memberCmd
+  .command('remove <name>')
+  .description('Lock someone out. Nobody else has to change anything')
+  .action(async (name: string) => vaultAction(async () => {
+    const members = await withKeys(keys => keys.removeMember(process.cwd(), name));
+    console.log(chalk.bold.green(`✓ ${name} cannot open new versions of this vault.`), `Members: ${members.map(m => m.name).join(', ')}`);
+    console.log(chalk.yellow(`${name} may still have old copies. Replace the keys inside the vault where you got them.`));
+  })(undefined));
 
 vaultCmd
   .command('status')
   .description('Check vault tracking and dirty status')
-  .action(() => {
-    const config = loadVaultConfig(process.cwd());
-    const lockfile = loadVaultLockfile(process.cwd());
-    const dirty = checkVaultDirtyStatus(process.cwd());
-
+  .action(vaultAction(() => {
+    const items = getVaultItemStatuses(process.cwd());
     console.log(chalk.bold.blue('\n⚡ Zepher Vault Status:'));
-    if (config.items.length === 0) {
+    if (items.length === 0) {
       console.log(chalk.gray('  No files currently tracked in vault. Track one with "zepher vault track <path>"'));
       return;
     }
-    for (const item of config.items) {
-      const isDirty = dirty.dirtyFiles.includes(item.path);
-      const isSealed = Boolean(lockfile.files[item.path]);
-      const statusStr = isDirty
+    for (const item of items) {
+      const statusStr = item.state === 'dirty' || (item.state === 'unsealed' && item.fileExists)
         ? chalk.yellow('[MODIFIED - UNSEALED]')
-        : isSealed
-        ? chalk.green('[SEALED & IN SYNC]')
-        : chalk.red('[NOT SEALED]');
+        : item.state === 'unsealed'
+        ? chalk.red('[NOT SEALED]')
+        : chalk.green('[SEALED & IN SYNC]');
       console.log(`  • ${item.path} (${item.type}): ${statusStr}`);
     }
-  });
+  }));
 
 // Asset Command Group
 const assetCmd = program.command('asset').description('Manage heavy binaries, executables, and datasets');

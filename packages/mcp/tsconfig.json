@@ -37,6 +37,9 @@
     },
     {
       "path": "../workflows"
+    },
+    {
+      "path": "../keys"
     }
   ]
 }

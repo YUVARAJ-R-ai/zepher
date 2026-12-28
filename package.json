@@ -1,6 +1,6 @@
 {
   "name": "zepher-cli",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": false,
   "description": "Persistent context, memory & universal agent environment manager for AI coding agents",
   "license": "MIT",
@@ -16,7 +16,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.19.0"
   },
   "repository": {
     "type": "git",
@@ -42,7 +42,7 @@
   ],
   "scripts": {
     "build": "tsc -b && npm run bundle",
-    "bundle": "esbuild apps/cli/src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=apps/cli/dist/index.js",
+    "bundle": "esbuild apps/cli/src/index.ts apps/cli/src/keys.ts --bundle --platform=node --format=esm --packages=external --outdir=apps/cli/dist",
     "prepack": "npm run build",
     "test": "vitest run",
     "start": "node ./apps/cli/bin/zepher.js"
@@ -56,6 +56,7 @@
   "dependencies": {
     "@inquirer/prompts": "^8.7.0",
     "@modelcontextprotocol/sdk": "^1.0.1",
+    "age-encryption": "^0.4.0",
     "chalk": "^5.6.2",
     "commander": "^12.0.0",
     "yaml": "^2.4.1"

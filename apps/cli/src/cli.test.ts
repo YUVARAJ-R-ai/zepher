@@ -66,12 +66,39 @@ describe('CLI exit codes', () => {
     expect(fs.existsSync(path.join(project, '..', 'pwned.md'))).toBe(false);
   }, 60_000);
 
-  it('vault seal warns on stderr when no passphrase is given', () => {
-    const dir = fs.mkdtempSync(path.join(tmp, 'warn-'));
+  it('vault asks for a real password and never uses a built-in one', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'pw-'));
     fs.writeFileSync(path.join(dir, '.env'), 'A=1\n');
     runAt(dir, 'vault', 'track', '.env');
-    expect(runAt(dir, 'vault', 'seal').stderr).toContain('default key, which is public');
-    expect(runAt(dir, 'vault', 'seal', '-p', 'pw').stderr).not.toContain('default key');
+    for (const args of [['seal'], ['seal', '-p', ''], ['seal', '-p', 'zepher-team-key']]) {
+      const res = runAt(dir, 'vault', ...args);
+      expect(res.status).toBe(1);
+      expect(fs.existsSync(path.join(dir, '.zepher', 'vault'))).toBe(false);
+    }
+    expect(runAt(dir, 'vault', 'unseal').status).toBe(1);
+    process.env.ZEPHER_VAULT_KEY = '';
+    expect(runAt(dir, 'vault', 'seal').stderr).toContain('ZEPHER_VAULT_KEY is set but empty');
+    process.env.ZEPHER_VAULT_KEY = 'made-up';
+    const sealed = runAt(dir, 'vault', 'seal');
+    delete process.env.ZEPHER_VAULT_KEY;
+    expect(sealed.status).toBe(0);
+    expect(runAt(dir, 'vault', 'seal', '-p', 'made-up').stderr).toContain('shell history');
+  }, 60_000);
+
+  it('vault unseal names the conflict, never the value, and --keep decides', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'conflict-'));
+    const env = path.join(dir, '.env');
+    fs.writeFileSync(env, 'TOKEN=made-up-team\n');
+    runAt(dir, 'vault', 'track', '.env');
+    runAt(dir, 'vault', 'seal', '-p', 'pw');
+    fs.writeFileSync(env, 'TOKEN=made-up-mine\n');
+    const res = runAt(dir, 'vault', 'unseal', '-p', 'pw');
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('TOKEN');
+    expect(res.stdout + res.stderr).not.toContain('made-up-');
+    expect(runAt(dir, 'vault', 'unseal', '-p', 'pw', '--keep', 'nonsense').status).toBe(1);
+    expect(runAt(dir, 'vault', 'unseal', '-p', 'pw', '--keep', 'incoming').status).toBe(0);
+    expect(fs.readFileSync(env, 'utf-8')).toBe('TOKEN=made-up-team\n');
   }, 60_000);
 
   it('workflow: --json lists, --done/--reset need a name, failing hook records nothing', () => {

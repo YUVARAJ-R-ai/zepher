@@ -17,6 +17,7 @@
     "@zepher/sessions": "workspace:*",
     "@zepher/context": "workspace:*",
     "@zepher/integrations": "workspace:*",
+    "@zepher/keys": "workspace:*",
     "@zepher/skills": "workspace:*",
     "@zepher/adapters": "workspace:*",
     "@zepher/workflows": "workspace:*"

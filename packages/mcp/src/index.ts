@@ -13,7 +13,7 @@ import { runSync } from '@zepher/adapters';
 import { listWorkflows, getWorkflowProgress } from '@zepher/workflows';
 import path from 'path';
 
-export const server = new Server({ name: 'zepher', version: '0.3.1' }, { capabilities: { tools: {} } });
+export const server = new Server({ name: 'zepher', version: '0.4.0' }, { capabilities: { tools: {} } });
 
 const TOOLS: Tool[] = [
   {
@@ -135,8 +135,65 @@ const TOOLS: Tool[] = [
     name: 'zepher_get_workflow',
     description: 'Get a built-in workflow with its phases and progress (completed phases and next phase); without a name, list available workflows. Never runs validation commands',
     inputSchema: { type: 'object', properties: { projectRoot: { type: 'string' }, name: { type: 'string' } }, required: ['projectRoot'] }
+  },
+  {
+    name: 'zepher_key_list',
+    description: 'List names, age and allowed agents of the global keys and this project\'s keys. Never returns values',
+    inputSchema: { type: 'object', properties: { projectRoot: { type: 'string' } }, required: ['projectRoot'] }
+  },
+  {
+    name: 'zepher_key_status',
+    description: 'Show whether the key manager is set up and unlocked. Never returns values',
+    inputSchema: { type: 'object', properties: { projectRoot: { type: 'string' } }, required: ['projectRoot'] }
+  },
+  {
+    name: 'zepher_run_with_keys',
+    description: 'Run a program in the project with saved keys in its environment, if the user allowed this agent to use them. Returns only the exit code: output is thrown away because it could contain a key',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectRoot: { type: 'string' },
+        command: { type: 'array', items: { type: 'string' }, description: 'Program and arguments, no shell (e.g. ["npm", "test"])' },
+        keys: { type: 'array', items: { type: 'string' }, description: 'Names of the keys it needs. Default: all keys of the project' },
+        timeoutSeconds: { type: 'number', description: '1-600 (default 120)' }
+      },
+      required: ['projectRoot', 'command']
+    }
   }
 ];
+
+const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string');
+
+/** Loaded on demand, so everything else keeps working when the keys package is broken or missing. */
+async function callKeyTool(name: string, projectRoot: string, args: Record<string, unknown>): Promise<string> {
+  let keys: typeof import('@zepher/keys');
+  try {
+    keys = await import('@zepher/keys');
+  } catch {
+    throw new Error('Keys unavailable: the key manager could not be loaded.');
+  }
+  try {
+    if (name === 'zepher_key_status') {
+      const { state, counts } = await keys.getStatus(projectRoot);
+      return JSON.stringify({ state, counts }, null, 2);
+    }
+    if (name === 'zepher_key_list') {
+      const id = keys.findProject(projectRoot)?.id ?? null;
+      const list = keys.listKeys().keys.filter(k => k.scope === 'global' || k.projectId === id);
+      return JSON.stringify(list.map(({ name: key, scope, ageDays, agents }) => ({ name: key, scope, ageDays, agents })), null, 2);
+    }
+    if (!isTextList(args.command)) throw new keys.KeyError('usage', 'command must be a list of texts, like ["npm", "test"].');
+    if (args.keys !== undefined && !isTextList(args.keys)) throw new keys.KeyError('usage', 'keys must be a list of names.');
+    const seconds = typeof args.timeoutSeconds === 'number' ? Math.min(600, Math.max(1, args.timeoutSeconds)) : 120;
+    const agent = server.getClientVersion()?.name || 'unknown';
+    const values = await keys.resolveValues({ folder: projectRoot, names: args.keys, agent });
+    const { exitCode, signal, timedOut } = await keys.runWithValues(args.command, values, { cwd: projectRoot, output: 'ignore', timeoutMs: seconds * 1000 });
+    return JSON.stringify({ exitCode, signal, timedOut, note: 'Output is not returned because it could contain a key.' }, null, 2);
+  } catch (err: any) {
+    if (String(err?.syscall).startsWith('spawn')) throw new Error('That program could not be started.');
+    throw new Error(keys.toKeyError(err).message);
+  }
+}
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
 
@@ -147,7 +204,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (!args || typeof args.projectRoot !== 'string') throw new Error('projectRoot is required');
   // String(undefined) would otherwise be written to disk as "undefined".
   for (const key of tool.inputSchema.required as string[]) {
-    if (typeof args[key] !== 'string') throw new Error(`${key} is required`);
+    if (key !== 'command' && typeof args[key] !== 'string') throw new Error(`${key} is required`);
   }
   const { projectRoot } = args;
 
@@ -221,6 +278,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (!progress) throw new Error(`Unknown workflow: ${args.name}`);
         return { content: [{ type: 'text', text: JSON.stringify(progress, null, 2) }] };
       }
+      case 'zepher_key_list':
+      case 'zepher_key_status':
+      case 'zepher_run_with_keys':
+        return { content: [{ type: 'text', text: await callKeyTool(name, projectRoot, args) }] };
       default:
         throw new Error(`Unknown tool: ${name}`);
     }
