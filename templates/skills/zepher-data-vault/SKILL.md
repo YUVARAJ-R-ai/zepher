@@ -80,11 +80,11 @@ zepher vault track .env.staging -t secret
 
 ### Step 1.3: Seal (Encrypt) the Envelopes
 ```bash
-zepher vault seal -p "$ZEPHER_VAULT_KEY"
+zepher vault seal   # reads ZEPHER_VAULT_KEY, or asks
 ```
 **Artifacts created:**
-- `.zepher/vault/_env.enc`: The AES-256-GCM ciphertext envelope containing the IV, salt, auth tag, and encrypted payload.
-- `.zepher/vault-lock.yaml`: Lockfile recording the file path, SHA-256 hash, and seal timestamp.
+- `.zepher/vault/env-<id>.enc`: The AES-256-GCM ciphertext envelope containing the IV, salt, auth tag, and encrypted payload.
+- `.zepher/vault.lock.yaml`: Lockfile recording the file path and seal timestamp.
 - `.zepher/vault.yaml`: Configuration listing all tracked files and their asset types.
 
 ### Step 1.4: Verify and Commit to GitHub
@@ -93,7 +93,7 @@ zepher vault seal -p "$ZEPHER_VAULT_KEY"
 zepher vault status
 
 # Commit only the encrypted envelopes, config, and .gitignore
-git add .gitignore .zepher/vault.yaml .zepher/vault-lock.yaml .zepher/vault/
+git add .gitignore .zepher/vault.yaml .zepher/vault.lock.yaml .zepher/vault/
 git commit -m "chore(vault): seal .env in zero-knowledge vault"
 git push origin main
 ```
@@ -102,9 +102,9 @@ git push origin main
 When a teammate pulls the repository or CI starts a build:
 ```bash
 git pull
-zepher vault unseal -p "$ZEPHER_VAULT_KEY"
+zepher vault unseal   # reads ZEPHER_VAULT_KEY, or asks
 ```
-- **Smart 3-Way Reconciliation:** Zepher inspects existing local `.env` keys. If a developer has local development overrides (e.g. `PORT=3001` or `DEBUG=true`), Zepher merges team keys without clobbering local modifications.
+- **Smart 3-Way Reconciliation:** Zepher inspects existing local `.env` keys. If a developer has local development overrides (e.g. `PORT=3001` or `DEBUG=true`), Zepher adds new team keys, lists the names of keys that differ and changes nothing in that file until someone chooses `--keep local` or `--keep incoming`. Agents must ask the user which one.
 
 ---
 

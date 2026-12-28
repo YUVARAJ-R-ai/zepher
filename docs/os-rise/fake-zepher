@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# A pretend `zepher` for testing the Keys panel. It holds no keys and changes nothing.
+#
+#   FAKE_ZEPHER=locked ./fake-zepher key status --json
+#
+# Modes: ok (default) empty not_set_up locked main_key_missing keyring_unavailable
+#        damaged newer busy crash old slow badjson noout wrongversion missing
+mode=${FAKE_ZEPHER:-ok}
+command="$1 $2"
+
+say() { printf '%s\n' "$1"; }
+fail() { say "{\"version\":1,\"ok\":false,\"error\":{\"code\":\"$1\",\"message\":\"$2\"}}"; exit "$3"; }
+
+case $mode in
+  missing) exit 127 ;;                                             # What a shell reports for a program that is not there.
+  old) echo "error: unknown command 'key'" >&2; exit 1 ;;           # Zepher 0.3.1 and older.
+  slow) exec sleep "${FAKE_ZEPHER_SECONDS:-30}" ;;
+  crash) echo "Segmentation fault" >&2; kill -SEGV $$ ;;
+  noout) exit 0 ;;
+  badjson) say '{"version":1,"ok":true,"keys":[{"name":"OPENAI_'; exit 0 ;;
+  wrongversion) say '{"version":2,"ok":true,"something":"else"}'; exit 0 ;;
+  newer) fail newer_version "The key manager settings file was made by a newer Zepher. Update Zepher. Nothing was changed." 9 ;;
+esac
+
+project=0123456789abcdef0123456789abcdef
+state=$mode
+case $mode in ok|empty|damaged|busy) state=unlocked ;; esac
+problems='[]'
+[ "$mode" = damaged ] && problems="[{\"code\":\"damaged\",\"message\":\"The key store of project $project is damaged. Nothing was changed. Run \\\"zepher key repair\\\" to go back to the last good copy.\",\"scope\":\"project\",\"projectId\":\"$project\"}]"
+[ "$mode" = keyring_unavailable ] && problems='[{"code":"keyring_unavailable","message":"The login keyring did not answer. Log in to your desktop (or start the keyring) and try again.","scope":"global","projectId":null}]'
+
+global='{"name":"OPENAI_API_KEY","scope":"global","projectId":null,"project":null,"addedAt":"2026-01-05T09:00:00.000Z","changedAt":"2026-01-05T09:00:00.000Z","ageDays":120,"agents":["claude"]}'
+own="{\"name\":\"DATABASE_URL\",\"scope\":\"project\",\"projectId\":\"$project\",\"project\":\"demo-app\",\"addedAt\":\"2026-04-01T09:00:00.000Z\",\"changedAt\":\"2026-05-01T09:00:00.000Z\",\"ageDays\":4,\"agents\":[]}"
+projects="[{\"id\":\"$project\",\"name\":\"demo-app\",\"folders\":[\"/home/me/demo-app\"]}]"
+keys="[$global,$own]"; counts='{"global":1,"project":1}'
+case $mode in
+  empty|not_set_up) keys='[]'; projects='[]'; counts='{"global":0,"project":0}' ;;
+  damaged) keys="[$global]"; projects='[]'; counts='{"global":1,"project":0}' ;;
+esac
+holder='"linux-keyring"'; [ "$mode" = not_set_up ] && holder=null
+
+case $command in
+  "key list") say "{\"version\":1,\"ok\":true,\"keys\":$keys,\"projects\":$projects,\"problems\":$problems}" ;;
+  "key status")
+    extra='"backup":{"madeAt":null,"outOfDate":false},"plainKeys":[],"oldKeys":[],"oldAfterDays":90,"vaults":[]'
+    [ "$mode" = ok ] && extra="\"backup\":{\"madeAt\":\"2026-04-02T09:00:00.000Z\",\"outOfDate\":true},\"plainKeys\":[{\"projectId\":\"$project\",\"project\":\"demo-app\",\"file\":\"/home/me/demo-app/.env\",\"count\":2}],\"oldKeys\":[{\"name\":\"OPENAI_API_KEY\",\"scope\":\"global\",\"projectId\":null,\"ageDays\":120}],\"oldAfterDays\":90,\"vaults\":[{\"projectId\":\"$project\",\"project\":\"demo-app\",\"folder\":\"/home/me/demo-app\",\"outOfDate\":[\".env\"],\"problem\":null}]"
+    say "{\"version\":1,\"ok\":true,\"state\":\"$state\",\"holder\":$holder,\"counts\":$counts,$extra,\"problems\":$problems}" ;;
+  "key watch")
+    [ "$mode" = not_set_up ] && fail not_set_up "The key manager is not set up yet. Run: zepher key setup" 3
+    say '{"version":1,"ok":true,"event":"ready"}'
+    while sleep "${FAKE_ZEPHER_SECONDS:-5}"; do say '{"version":1,"ok":true,"event":"changed"}' || exit 0; done ;;
+  "key add"|"key replace"|"key remove"|"key allow")
+    [ "$2" = add ] || [ "$2" = replace ] && cat >/dev/null
+    case $mode in
+      not_set_up) fail not_set_up "The key manager is not set up yet. Run: zepher key setup" 3 ;;
+      locked) fail locked "Your login keyring is locked. Unlock it and try again." 4 ;;
+      main_key_missing) fail not_found "The main key is missing from this computer. Bring it back with: zepher key restore <backup file>" 5 ;;
+      damaged) fail damaged "The key store of project $project is damaged. Nothing was changed. Run zepher key repair to go back to the last good copy." 6 ;;
+      busy) fail busy "Another Zepher command is still saving. Try again." 8 ;;
+      keyring_unavailable) fail keyring_unavailable "The login keyring did not answer. Log in to your desktop (or start the keyring) and try again." 11 ;;
+    esac
+    say "{\"version\":1,\"ok\":true,\"name\":\"$3\"}" ;;
+  "key setup") say '{"version":1,"ok":true,"created":true,"holder":"linux-keyring"}' ;;
+  *) fail usage "There is no such key command. See: zepher key --help" 2 ;;
+esac

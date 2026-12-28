@@ -18,6 +18,7 @@
     "@zepher/core": "workspace:*",
     "@zepher/decisions": "workspace:*",
     "@zepher/integrations": "workspace:*",
+    "@zepher/keys": "workspace:*",
     "@zepher/mcp": "workspace:*",
     "@zepher/memory": "workspace:*",
     "@zepher/sessions": "workspace:*",

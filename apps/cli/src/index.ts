@@ -803,6 +803,10 @@ agent.command('bootstrap').action(() => {
   bootstrapAgent(process.cwd());
 });
 
+// Listed for --help only. bin/zepher.js sends these to their own bundle, so this one works without the keys package.
+program.command('key').description('Manage global and project keys (see: zepher key --help)');
+program.command('run').description('Run a program with keys, without a plain .env (see: zepher run --help)');
+
 // Vault Command Group
 const vaultCmd = program.command('vault').description('Manage encrypted team secrets, database seeds, and private configs');
 
