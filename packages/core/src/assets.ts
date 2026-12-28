@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process';
 import yaml from 'yaml';
 import { ZEPHER_DIR, ASSETS_LOCKFILE } from './constants.js';
 import { AssetsLockfile, AssetPointer } from './types.js';
+import { atomicWrite } from './atomic.js';
 import { ensureGitIgnored } from './vault.js';
 
 export function getAssetsLockfilePath(projectRoot: string): string {
@@ -16,24 +17,39 @@ export function loadAssetsLockfile(projectRoot: string): AssetsLockfile {
   if (!fs.existsSync(filePath)) {
     return { version: '1.0', assets: {} };
   }
+  let parsed: any;
   try {
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    const parsed = yaml.parse(raw);
-    return {
-      version: '1.0',
-      assets: parsed?.assets || {}
-    };
-  } catch {
-    return { version: '1.0', assets: {} };
+    parsed = yaml.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch { /* Reported below. */ }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(`${ASSETS_LOCKFILE} is damaged, so nothing was changed. Bring back a good copy (for example: git checkout ${ZEPHER_DIR}/${ASSETS_LOCKFILE}) and try again.`);
   }
+  return { version: '1.0', assets: parsed.assets || {} };
 }
 
 export function saveAssetsLockfile(projectRoot: string, lockfile: AssetsLockfile): void {
   const filePath = getAssetsLockfilePath(projectRoot);
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(filePath, yaml.stringify(lockfile), 'utf-8');
+  atomicWrite(filePath, yaml.stringify(lockfile));
 }
+
+const BLOB_DIR = `${ZEPHER_DIR}/assets/blobs`;
+
+/** Reads in pieces, because these files can be larger than Node can load at once. */
+function fileSha256(file: string): string {
+  const hash = crypto.createHash('sha256');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try {
+    for (let n; (n = fs.readSync(fd, buffer)) > 0;) hash.update(buffer.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+/** The lockfile is repo content: never let it point outside the blob store. */
+const isBlobLocation = (location: string): boolean =>
+  path.posix.dirname(location) === BLOB_DIR && /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(path.posix.basename(location));
 
 export function trackAsset(
   projectRoot: string,
@@ -53,8 +69,7 @@ export function trackAsset(
       message: `"${normalizedRelPath}" is a directory. Zepher Asset Hub tracks individual binary files or archives. Please bundle the directory first (e.g. tar -czf ${normalizedRelPath}.tar.gz ${normalizedRelPath}/).`
     };
   }
-  const data = fs.readFileSync(fullPath);
-  const sha256 = crypto.createHash('sha256').update(data).digest('hex');
+  const sha256 = fileSha256(fullPath);
 
   const lockfile = loadAssetsLockfile(projectRoot);
 
@@ -63,7 +78,7 @@ export function trackAsset(
     sha256,
     size: stat.size,
     storage: options.storage || 'local',
-    location: `.zepher/assets/blobs/${sha256.slice(0, 16)}`,
+    location: `${BLOB_DIR}/${sha256.slice(0, 16)}`,
     tag: options.tag,
     updatedAt: new Date().toISOString()
   };
@@ -95,9 +110,16 @@ export function stashLocalAsset(
     return { success: false, message: `Asset "${normalizedRelPath}" is not registered. Run "zepher asset track ${normalizedRelPath}" first.` };
   }
 
-  const blobDir = path.join(projectRoot, ZEPHER_DIR, 'assets', 'blobs');
-  if (!fs.existsSync(blobDir)) fs.mkdirSync(blobDir, { recursive: true });
+  if (!isBlobLocation(pointer.location)) {
+    return { success: false, message: `Refusing to stash to the unsafe location "${pointer.location}".` };
+  }
+  // Blobs are named after their content, so a changed file must not land under the old name.
+  if (fileSha256(fullPath) !== pointer.sha256) {
+    return { success: false, message: `"${normalizedRelPath}" changed since it was tracked. Run "zepher asset track ${normalizedRelPath}" again, then stash it. Nothing was changed.` };
+  }
 
+  fs.mkdirSync(path.join(projectRoot, BLOB_DIR), { recursive: true });
+  ensureGitIgnored(projectRoot, `${BLOB_DIR}/`);
   const destBlob = path.join(projectRoot, pointer.location);
   fs.copyFileSync(fullPath, destBlob);
 
@@ -117,17 +139,13 @@ function fetchMissingBlob(projectRoot: string, pointer: AssetPointer): { success
   const bucket = envNames.map((n) => process.env[n]).find(Boolean);
   const blobName = path.basename(location);
   const blobPath = path.join(projectRoot, location);
-  const blobDir = path.join(projectRoot, ZEPHER_DIR, 'assets', 'blobs');
+  const blobDir = path.join(projectRoot, BLOB_DIR);
   const bucketName = bucket ?? '<bucket>';
   const tool = storage === 's3' ? 'aws' : 'rclone';
   const source = storage === 's3' ? `s3://${bucketName}/blobs/${blobName}` : `r2:${bucketName}/blobs/${blobName}`;
   const verb = storage === 's3' ? ['s3', 'cp'] : ['copyto'];
   const manual = `${tool} ${verb.join(' ')} ${source} ${location}`;
 
-  // The lockfile is repo content: never let it point the download outside the blob store.
-  if (path.dirname(blobPath) !== blobDir || !/^[A-Za-z0-9._-]+$/.test(blobName)) {
-    return { success: false, message: `Refusing to download blob with unsafe location "${location}".` };
-  }
   if (!bucket) {
     return {
       success: false,
@@ -150,8 +168,7 @@ function fetchMissingBlob(projectRoot: string, pointer: AssetPointer): { success
         : `${tool} failed: ${e.stderr?.toString().split('\n')[0] || e.message}`;
       return { success: false, message: `Missing blob at ${location}; ${why}. Download manually with:\n  ${manual}` };
     }
-    const sha = crypto.createHash('sha256').update(fs.readFileSync(tmpPath)).digest('hex');
-    if (sha !== pointer.sha256) {
+    if (fileSha256(tmpPath) !== pointer.sha256) {
       return { success: false, message: `Downloaded blob for ${location} failed SHA-256 verification; discarded.` };
     }
     fs.renameSync(tmpPath, blobPath);
@@ -172,16 +189,16 @@ export function restoreLocalAsset(
     return { success: false, message: `Asset "${normalizedRelPath}" not found in assets.lock.yaml.` };
   }
 
+  if (!isBlobLocation(pointer.location)) {
+    return { success: false, message: `Refusing to use the unsafe location "${pointer.location}".` };
+  }
   const blobPath = path.join(projectRoot, pointer.location);
   if (!fs.existsSync(blobPath)) {
     const fetched = fetchMissingBlob(projectRoot, pointer);
     if (!fetched.success) return fetched;
   }
 
-  const blobData = fs.readFileSync(blobPath);
-  const actualSha = crypto.createHash('sha256').update(blobData).digest('hex');
-
-  if (actualSha !== pointer.sha256) {
+  if (fileSha256(blobPath) !== pointer.sha256) {
     return { success: false, message: `Checksum verification failed for "${normalizedRelPath}".` };
   }
 
@@ -189,7 +206,7 @@ export function restoreLocalAsset(
   const destDir = path.dirname(destPath);
   if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
 
-  fs.writeFileSync(destPath, blobData);
+  fs.copyFileSync(blobPath, destPath);
   return { success: true, message: `Restored asset "${normalizedRelPath}" successfully (verified SHA-256).` };
 }
 

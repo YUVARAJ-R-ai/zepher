@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { ZEPHER_DIR, TASKS_DIR } from '@zepher/core';
+import { ZEPHER_DIR, TASKS_DIR, isSafeName, refuseSecrets, writeNewFile } from '@zepher/core';
 
 export interface TaskDetail {
   id: string;
@@ -15,13 +15,9 @@ export function createTask(
   name: string,
   options?: { objective?: string; requirements?: string[] }
 ): string {
-  const tasksPath = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR, 'active');
-  if (!fs.existsSync(tasksPath)) {
-    fs.mkdirSync(tasksPath, { recursive: true });
-  }
-
+  refuseSecrets(name, options?.objective, ...(options?.requirements ?? []));
+  const tasksDir = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR);
   const taskId = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').substring(0, 30) || 'task';
-  const taskFile = path.join(tasksPath, `${taskId}.md`);
 
   const reqs = options?.requirements && options.requirements.length > 0
     ? options.requirements.map(r => `- [ ] ${r}`).join('\n')
@@ -54,12 +50,12 @@ Active
 - 
 `;
 
-  fs.writeFileSync(taskFile, content, 'utf-8');
-  return taskId;
+  return writeNewFile(path.join(tasksDir, 'active'), taskId, '.md', () => content, ['blocked', 'completed'].map(s => path.join(tasksDir, s)));
 }
 
 export function completeTask(projectRoot: string, taskId: string): boolean {
   const cleanId = taskId.endsWith('.md') ? taskId.slice(0, -3) : taskId;
+  if (!isSafeName(cleanId)) return false;
   const zepherTasks = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR);
   const searchDirs = ['active', 'blocked'];
   let foundDir = '';
@@ -95,6 +91,8 @@ export function completeTask(projectRoot: string, taskId: string): boolean {
 
 export function blockTask(projectRoot: string, taskId: string, reason?: string): boolean {
   const cleanId = taskId.endsWith('.md') ? taskId.slice(0, -3) : taskId;
+  if (!isSafeName(cleanId)) return false;
+  refuseSecrets(reason);
   const zepherTasks = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR);
   const searchDirs = ['active', 'completed'];
   let foundDir = '';
@@ -139,6 +137,7 @@ export function blockTask(projectRoot: string, taskId: string, reason?: string):
 
 export function getTask(projectRoot: string, taskId: string): TaskDetail | null {
   const cleanId = taskId.endsWith('.md') ? taskId.slice(0, -3) : taskId;
+  if (!isSafeName(cleanId)) return null;
   const zepherTasks = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR);
   const statuses: ('active' | 'completed' | 'blocked')[] = ['active', 'blocked', 'completed'];
 

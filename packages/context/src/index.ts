@@ -1,8 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
 import { ZEPHER_DIR, CONTEXT_DIR, MEMORY_DIR, TASKS_DIR, DECISIONS_DIR, HANDOFFS_DIR,
-  getVaultConfigPath, getAssetsLockfilePath, getVaultItemStatuses, getAssetStatuses } from '@zepher/core';
+  getVaultConfigPath, getAssetsLockfilePath, getVaultItemStatuses, getAssetStatuses, runGit } from '@zepher/core';
 
 export function generateContext(projectRoot: string): string {
   const zepherPath = path.join(projectRoot, ZEPHER_DIR);
@@ -86,13 +85,11 @@ export function generateContext(projectRoot: string): string {
 
   // 5. Git status overview
   let gitOverview = '';
-  try {
-    const branch = execSync('git rev-parse --abbrev-ref HEAD 2>/dev/null', { cwd: projectRoot, encoding: 'utf-8' }).trim();
-    const statusShort = execSync('git status --short 2>/dev/null', { cwd: projectRoot, encoding: 'utf-8' }).trim();
-    const changedCount = statusShort ? statusShort.split('\n').filter(Boolean).length : 0;
+  const branch = runGit(projectRoot, 'rev-parse', '--abbrev-ref', 'HEAD');
+  const changes = runGit(projectRoot, 'status', '--short');
+  if (changes !== undefined) {
+    const changedCount = changes.split('\n').filter(Boolean).length;
     gitOverview = `\n## Repository State\n- Branch: \`${branch || 'unknown'}\`\n- Uncommitted files: ${changedCount === 0 ? 'Working tree clean' : `${changedCount} modified/untracked file(s)`}\n`;
-  } catch {
-    // Non-git directory
   }
 
   // 6. Vault & asset status (counts and names only, never contents or hashes)

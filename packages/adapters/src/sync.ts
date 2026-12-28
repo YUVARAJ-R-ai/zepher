@@ -1,8 +1,10 @@
+import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
 import { 
   resolveUnifiedState, safeWriteFile, safeMergeJsonFile, 
-  checkFileWriteSafety, runHooks, AdapterOutput, AgentAdapter 
+  checkFileWriteSafety, runHooks, AdapterOutput, AgentAdapter,
+  calculateChecksum, isHandEdited, isWatermarked, stripWatermark 
 } from '@zepher/core';
 import { ALL_ADAPTERS, getAdapter, detectActiveAdapters } from './registry.js';
 
@@ -11,6 +13,8 @@ export interface SyncOptions {
   force?: boolean;
   adapter?: string;
   projectOnly?: boolean;
+  /** Hooks are commands from the project, so nothing may run them without the user knowing. */
+  skipHooks?: boolean;
 }
 
 export interface SyncResult {
@@ -18,8 +22,20 @@ export interface SyncResult {
   adaptersRun: string[];
   filesWritten: string[];
   filesSkipped: { file: string; reason: string }[];
+  filesRemoved: string[];
   jsonMerged: string[];
   hooksRun: number;
+}
+
+/** Generated files in a folder of ours whose rule is gone. */
+function leftoverFiles(projectRoot: string, ...outputs: AdapterOutput[]): string[] {
+  const dir = outputs[0].ownedDir;
+  if (!dir || !fs.existsSync(path.join(projectRoot, dir))) return [];
+  const wanted = new Set(outputs.flatMap(o => o.files.map(f => f.path)));
+  return fs.readdirSync(path.join(projectRoot, dir), { withFileTypes: true })
+    .filter(e => e.isFile())
+    .map(e => path.posix.join(dir, e.name))
+    .filter(f => !wanted.has(f) && isWatermarked(path.join(projectRoot, f)));
 }
 
 export async function runSync(projectRoot: string, options: SyncOptions = {}): Promise<SyncResult> {
@@ -28,6 +44,7 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
     adaptersRun: [],
     filesWritten: [],
     filesSkipped: [],
+    filesRemoved: [],
     jsonMerged: [],
     hooksRun: 0
   };
@@ -35,7 +52,7 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
   const state = await resolveUnifiedState(projectRoot, { projectOnly: options.projectOnly });
 
   // 1. Run pre-sync hooks
-  if (!options.dryRun && state.hooks.length > 0) {
+  if (!options.dryRun && !options.skipHooks) {
     const hookResults = runHooks('pre-sync', state.hooks, projectRoot);
     result.hooksRun += hookResults.length;
     for (const h of hookResults) {
@@ -108,6 +125,19 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
       }
     }
 
+    for (const file of leftoverFiles(projectRoot, output)) {
+      if (!options.force && isHandEdited(path.join(projectRoot, file))) {
+        const reason = 'Its rule is gone, but the file was edited by hand. Delete it yourself or use --force.';
+        console.log(chalk.red(`✗ Kept ${file}: ${reason}`));
+        result.filesSkipped.push({ file, reason });
+        result.success = false;
+        continue;
+      }
+      if (!options.dryRun) fs.rmSync(path.join(projectRoot, file));
+      console.log(options.dryRun ? chalk.cyan(`• Would remove: ${file} (its rule is gone)`) : chalk.green(`✓ Removed ${file} (its rule is gone)`));
+      result.filesRemoved.push(file);
+    }
+
     // Process JSON merges
     if (output.jsonMerges) {
       for (const jm of output.jsonMerges) {
@@ -120,6 +150,10 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
           if (mergeRes.success) {
             console.log(chalk.green(`✓ Merged JSON config into ${jm.path}`));
             result.jsonMerged.push(jm.path);
+          } else {
+            console.log(chalk.red(`✗ Skipped ${jm.path}: ${mergeRes.message}`));
+            result.filesSkipped.push({ file: jm.path, reason: mergeRes.message });
+            result.success = false;
           }
         }
       }
@@ -127,7 +161,7 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
   }
 
   // 4. Run post-sync hooks
-  if (!options.dryRun && state.hooks.length > 0) {
+  if (!options.dryRun && !options.skipHooks) {
     const hookResults = runHooks('post-sync', state.hooks, projectRoot);
     result.hooksRun += hookResults.length;
     for (const h of hookResults) {
@@ -139,8 +173,6 @@ export async function runSync(projectRoot: string, options: SyncOptions = {}): P
 
   return result;
 }
-import fs from 'fs';
-import { calculateChecksum, stripWatermark } from '@zepher/core';
 
 export interface DriftCheckResult {
   inSync: boolean;
@@ -164,6 +196,10 @@ export async function verifySyncDrift(projectRoot: string): Promise<DriftCheckRe
   for (const adapter of adapters) {
     const output = await adapter.compile(fullState, projectRoot);
     const projectOutput = await adapter.compile(projectState, projectRoot);
+    for (const file of leftoverFiles(projectRoot, output, projectOutput)) {
+      result.inSync = false;
+      result.drifts.push({ file, reason: 'Its rule no longer exists' });
+    }
     if (output.files) {
       for (const f of output.files) {
         const fullPath = path.join(projectRoot, f.path);

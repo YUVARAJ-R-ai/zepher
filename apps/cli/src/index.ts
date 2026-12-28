@@ -15,14 +15,12 @@ import { createTask, listTasks, completeTask, blockTask, getTask } from '@zepher
 import { createDecision, listDecisions, getDecision } from '@zepher/decisions';
 import { createHandoff } from '@zepher/sessions';
 import { runServer } from '@zepher/mcp';
-import { getAllIntegrations, getIntegration } from '@zepher/integrations';
 import { runSync, importExistingConfigs, ALL_ADAPTERS, verifySyncDrift, watchZepher } from '@zepher/adapters';
 import { 
   installSkillFromSource, listAllSkills, removeSkill, harvestAgentSkills, linkAgentSkills,
   updateSkill, updateAllSkills, pinSkill, unpinSkill 
 } from '@zepher/skills';
 import { listWorkflows, getWorkflowProgress, completePhase, resetWorkflow } from '@zepher/workflows';
-import { runIntegrationTui } from './tui.js';
 import { hiddenPrompt } from './prompt.js';
 
 const program = new Command();
@@ -619,9 +617,10 @@ skillCmd
   .command('link')
   .description('Symlink Zepher global skills to Antigravity and Claude Code so all agents share all skills')
   .option('--copy', 'Copy files instead of creating filesystem symlinks')
+  .option('--overwrite', 'Replace skills that differ from the copy in Zepher')
   .action((opts) => {
     console.log(chalk.blue('Linking skills to Antigravity (~/.gemini/config/skills) and Claude Code (~/.claude/skills)...'));
-    const res = linkAgentSkills({ copy: opts.copy });
+    const res = linkAgentSkills({ copy: opts.copy, overwrite: opts.overwrite });
     if (res.linkedCount > 0) {
       console.log(chalk.bold.green(`\n✓ Successfully linked/updated ${res.linkedCount} skill mapping(s).`));
     }
@@ -724,15 +723,9 @@ hookCmd
     for (const r of results) {
       if (r.success) {
         console.log(chalk.green(`✓ [${stage}] Hook "${r.hook.name}" passed`));
-        if (r.output && r.output.trim()) {
-          console.log(chalk.dim(r.output.trim()));
-        }
       } else {
         hasFailure = true;
-        console.error(chalk.red(`✗ [${stage}] Hook "${r.hook.name}" failed:`));
-        if (r.error) {
-          console.error(chalk.red(r.error.trim()));
-        }
+        console.error(chalk.red(`✗ [${stage}] Hook "${r.hook.name}" failed: ${r.error}`));
       }
     }
 
@@ -767,36 +760,8 @@ hookCmd
     }
   });
 
-// Integrations
-const integrate = program.command('integrate').description('Manage integrations');
-integrate.action(async () => {
-  await runIntegrationTui(process.cwd());
-});
-integrate.command('enable').argument('<id>').action(async (id) => {
-  const i = getIntegration(id);
-  if (!i) { console.error(chalk.red(`Unknown integration: ${id}`)); process.exitCode = 1; return; }
-  await i.enable(process.cwd());
-});
-integrate.command('disable').argument('<id>').action(async (id) => {
-  const i = getIntegration(id);
-  if (!i) { console.error(chalk.red(`Unknown integration: ${id}`)); process.exitCode = 1; return; }
-  await i.disable(process.cwd());
-});
-integrate.command('status').action(async () => {
-  for (const i of getAllIntegrations()) {
-    const s = await i.status(process.cwd());
-    console.log(`${i.name}: ${s.enabled ? 'Enabled' : 'Disabled'}`);
-  }
-});
-integrate.command('doctor').action(async () => {
-  for (const i of getAllIntegrations()) {
-    const d = await i.doctor(process.cwd());
-    console.log(`${i.name} Health: ${d.healthy ? '✓ healthy' : '✗ broken/unavailable'}`);
-  }
-});
-
 program.command('capabilities').action(() => {
-  console.log(`Zepher Capabilities\nCore\n✓ Persistent memory\n✓ Context assembly\n✓ Tasks\n✓ ADRs\n✓ Sessions\n✓ Handoffs\n✓ Skills\n✓ Workflows\n✓ Universal Rules Engine\n✓ Universal Hooks Engine (pre/post-sync, pre/post-commit, git bridge)\n✓ Two-Tier Global/Local Inheritance\n✓ Vendor Adapters (Cursor, Claude, Windsurf, Copilot, Gemini)\n✓ Sync Compiler & Reverse Import\n✓ Team Vault (Zero-Knowledge Secrets, Seeds & Documents)\n✓ Asset Hub (Binary & Heavy Artifact Pointer Stash)\n\nIntegrations\n✓ codebase-memory-mcp\n✓ Graphify\n✓ ECC\n\nAgent interfaces\n✓ MCP\n✓ AGENTS.md`);
+  console.log(`Zepher Capabilities\nCore\n✓ Persistent memory\n✓ Context assembly\n✓ Tasks\n✓ ADRs\n✓ Sessions\n✓ Handoffs\n✓ Skills\n✓ Workflows\n✓ Universal Rules Engine\n✓ Universal Hooks Engine (pre/post-sync, pre/post-commit, git bridge)\n✓ Two-Tier Global/Local Inheritance\n✓ Vendor Adapters (Cursor, Claude, Windsurf, Copilot, Gemini)\n✓ Sync Compiler & Reverse Import\n✓ Team Vault (Zero-Knowledge Secrets, Seeds & Documents)\n✓ Asset Hub (Binary & Heavy Artifact Pointer Stash)\n\nAgent interfaces\n✓ MCP\n✓ AGENTS.md`);
 });
 
 const agent = program.command('agent').description('Manage agents');
@@ -1037,4 +1002,7 @@ assetCmd
     }
   });
 
-program.parse(process.argv);
+program.parseAsync(process.argv).catch((err: any) => {
+  console.error(chalk.red(`✗ ${err.message}`));
+  process.exitCode = 1;
+});

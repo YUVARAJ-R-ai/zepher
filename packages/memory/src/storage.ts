@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { containsSecret } from './secrets.js';
-import { ZEPHER_DIR, GLOBAL_ZEPHER_DIR, MEMORY_DIR } from '@zepher/core';
+import { ZEPHER_DIR, GLOBAL_ZEPHER_DIR, MEMORY_DIR, containsSecret } from '@zepher/core';
 
 export function saveMemory(
   projectRoot: string,

@@ -77,4 +77,11 @@ describe('workflows', () => {
     completePhase(tmp, 'bug-fix', 'reproduce', ok);
     expect(fs.readFileSync(path.join(tmp, '.gitignore'), 'utf-8')).toContain('.zepher/local/');
   });
+
+  it('checks a pnpm project with pnpm', () => {
+    fs.writeFileSync(path.join(tmp, 'pnpm-lock.yaml'), '');
+    completePhase(tmp, 'security-audit', 'scan', ok);
+    completePhase(tmp, 'security-audit', 'dependencies', ok);
+    expect(ran).toEqual(['npx pnpm audit --audit-level=high']);
+  });
 });

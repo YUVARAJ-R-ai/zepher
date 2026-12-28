@@ -4,7 +4,7 @@ import path from 'path';
 import os from 'os';
 import { 
   installSkillFromSource, listAllSkills, harvestAgentSkills,
-  updateSkill, pinSkill, unpinSkill, parseSkillMetadata
+  linkAgentSkills, removeSkill, updateSkill, pinSkill, unpinSkill, parseSkillMetadata
 } from './index.js';
 import { loadLockfile, ZEPHER_DIR } from '@zepher/core';
 
@@ -145,5 +145,36 @@ Updated content with new capabilities
     fs.cpSync(path.join(fakeAgentDir, 'real-skill'), path.join(destDir, 'real-skill'), { recursive: true });
     expect(fs.existsSync(path.join(destDir, 'real-skill', 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(path.join(destDir, '.antigravitycli'))).toBe(false);
+  });
+
+  it('a name that is a path removes and installs nothing', async () => {
+    fs.mkdirSync(path.join(tmpDir, ZEPHER_DIR, 'skills'), { recursive: true });
+    for (const name of ['..', '.', '', '../..', 'a/../..']) {
+      expect(removeSkill(name, { projectRoot: tmpDir })).toBe(false);
+      expect(unpinSkill(name, { projectRoot: tmpDir }).success).toBe(false);
+      expect(pinSkill(name, { projectRoot: tmpDir }).success).toBe(false);
+    }
+    fs.writeFileSync(path.join(tmpDir, 'SKILL.md'), '---\nname: ..\n---\n');
+    await expect(installSkillFromSource(tmpDir, { projectRoot: tmpDir })).rejects.toThrow('skill name');
+    expect(fs.readdirSync(path.join(tmpDir, ZEPHER_DIR))).toEqual(['skills']);
+  });
+
+  it.runIf(process.platform !== 'win32')('linking never deletes a skill that differs, unless asked', () => {
+    const own = path.join(os.homedir(), '.claude', 'skills');
+    const shared = path.join(os.homedir(), ZEPHER_DIR, 'skills');
+    const put = (dir: string, text: string) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'SKILL.md'), text); };
+    put(path.join(shared, 'link-differs'), 'old');
+    put(path.join(own, 'link-differs'), 'my newer work');
+    put(path.join(shared, 'link-same'), 'same');
+    put(path.join(own, 'link-same'), 'same');
+    put(path.join(own, 'link-back'), 'the only copy');
+    fs.symlinkSync(path.join(own, 'link-back'), path.join(shared, 'link-back'));
+    const res = linkAgentSkills();
+    expect(res.errors.join()).toContain('link-differs');
+    expect(fs.readFileSync(path.join(own, 'link-back', 'SKILL.md'), 'utf-8')).toBe('the only copy');
+    expect(fs.readFileSync(path.join(own, 'link-differs', 'SKILL.md'), 'utf-8')).toBe('my newer work');
+    expect(fs.lstatSync(path.join(own, 'link-same')).isSymbolicLink()).toBe(true);
+    expect(linkAgentSkills({ overwrite: true }).errors).toEqual([]);
+    expect(fs.readFileSync(path.join(own, 'link-differs', 'SKILL.md'), 'utf-8')).toBe('old');
   });
 });

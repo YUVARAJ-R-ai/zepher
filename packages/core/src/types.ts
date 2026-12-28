@@ -101,7 +101,6 @@ export interface UnifiedZepherState {
   rules: Rule[];
   skills: SkillMeta[];
   hooks: Hook[];
-  lockfile: ZepherLockfile;
 }
 
 export interface FileOutput {
@@ -115,7 +114,7 @@ export interface DirectoryLink {
 }
 
 export interface JsonMerge {
-  path: string;          // e.g. ".claude.json"
+  path: string;          // e.g. ".mcp.json"
   patch: Record<string, any>; // Deep merge patch
 }
 
@@ -123,6 +122,8 @@ export interface AdapterOutput {
   files: FileOutput[];
   directories?: DirectoryLink[];
   jsonMerges?: JsonMerge[];
+  /** Folder of generated files. Ones that are no longer in `files` get removed. */
+  ownedDir?: string;
 }
 
 export interface AgentAdapter {
@@ -131,5 +132,4 @@ export interface AgentAdapter {
   targetFiles: string[];
   detect(projectRoot: string): Promise<boolean> | boolean;
   compile(state: UnifiedZepherState, projectRoot: string): Promise<AdapterOutput> | AdapterOutput;
-  import?(content: string, filePath: string): Partial<UnifiedZepherState>;
 }

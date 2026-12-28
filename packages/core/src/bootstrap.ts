@@ -14,7 +14,6 @@ Before substantial work:
 2. Read the active task
 3. Read relevant decisions
 4. Inspect relevant code
-5. Use codebase-memory when available
 
 During work:
 - update task state
@@ -27,7 +26,11 @@ After meaningful work:
 - update task state
 - create a handoff when appropriate
 `;
-  fs.writeFileSync(agentsMdPath, agentsContent);
+  if (!fs.existsSync(agentsMdPath)) {
+    fs.writeFileSync(agentsMdPath, agentsContent);
+  } else if (!/zepher/i.test(fs.readFileSync(agentsMdPath, 'utf-8'))) {
+    fs.appendFileSync(agentsMdPath, '\n' + agentsContent);
+  }
 
   // 2. Generate skills
   const skillsPath = path.join(zepherPath, SKILLS_DIR);
@@ -40,7 +43,8 @@ After meaningful work:
   
   for (const skill of skillsToCreate) {
     const skillDir = path.join(skillsPath, skill);
-    if (!fs.existsSync(skillDir)) fs.mkdirSync(skillDir, { recursive: true });
+    if (fs.existsSync(path.join(skillDir, 'SKILL.md'))) continue;
+    fs.mkdirSync(skillDir, { recursive: true });
     
     const templateSkill = path.join(projectRoot, 'templates', 'skills', skill, 'SKILL.md');
     if (fs.existsSync(templateSkill)) {
@@ -56,7 +60,8 @@ After meaningful work:
   
   const agents = ['architect', 'planner', 'implementer', 'debugger', 'reviewer', 'frontend-designer', 'context-manager'];
   for (const a of agents) {
-    fs.writeFileSync(path.join(agentsPath, `${a}.md`), `# ${a}\n\nRole definition for ${a}.\n`);
+    const file = path.join(agentsPath, `${a}.md`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, `# ${a}\n\nRole definition for ${a}.\n`);
   }
   
   console.log('Agent Environment\n');

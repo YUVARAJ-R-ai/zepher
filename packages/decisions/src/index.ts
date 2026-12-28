@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { ZEPHER_DIR, DECISIONS_DIR } from '@zepher/core';
+import { ZEPHER_DIR, DECISIONS_DIR, refuseSecrets } from '@zepher/core';
 
 export interface CreateDecisionOptions {
   status?: 'Proposed' | 'Accepted' | 'Deprecated' | 'Superseded';
@@ -20,6 +20,7 @@ export interface DecisionSummary {
 }
 
 export function createDecision(projectRoot: string, title: string, options: CreateDecisionOptions = {}): string {
+  refuseSecrets(title, options.context, options.decision, options.alternatives, options.tradeoffs, options.consequences);
   const dirPath = path.join(projectRoot, ZEPHER_DIR, DECISIONS_DIR);
   if (!fs.existsSync(dirPath)) {
     fs.mkdirSync(dirPath, { recursive: true });

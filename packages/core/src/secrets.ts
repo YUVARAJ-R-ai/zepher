@@ -26,3 +26,10 @@ const SECRET_PATTERNS = [
 export function containsSecret(content: string): boolean {
   return SECRET_PATTERNS.some(pattern => pattern.test(content));
 }
+
+/** For notes that end up in git. The text itself is never repeated. */
+export function refuseSecrets(...texts: (string | undefined)[]): void {
+  if (texts.some(t => t !== undefined && containsSecret(t))) {
+    throw new Error('This text looks like it contains a key or password, so nothing was saved. Take it out, or reword it.');
+  }
+}

@@ -48,12 +48,6 @@ Tasks:
   Active:               ${activeTasks}
   Blocked:              ${blockedTasks}
   Completed:            ${completedTasks}
-
-Integrations:
-  ✓ Git
-  ✓ MCP
-  ~ codebase-memory-mcp
-  ~ Graphify
 `;
 
   console.log(statusStr);

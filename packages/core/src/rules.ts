@@ -4,6 +4,8 @@ import yaml from 'yaml';
 import { ZEPHER_DIR, GLOBAL_ZEPHER_DIR, RULES_DIR } from './constants.js';
 import { Rule } from './types.js';
 import { loadRulesFromDir } from './state-resolver.js';
+import { writeNewFile } from './files.js';
+import { refuseSecrets } from './secrets.js';
 
 export function addRule(
   options: {
@@ -18,22 +20,16 @@ export function addRule(
     alwaysApply?: boolean;
   }
 ): { filePath: string; rule: Rule } {
+  refuseSecrets(options.title, options.content);
   const baseDir = options.global
     ? path.join(GLOBAL_ZEPHER_DIR, RULES_DIR)
     : path.join(options.projectRoot || process.cwd(), ZEPHER_DIR, RULES_DIR);
 
-  if (!fs.existsSync(baseDir)) {
-    fs.mkdirSync(baseDir, { recursive: true });
-  }
-
   const cleanTitle = options.title || options.id || 'rule';
-  const cleanId = (options.id || cleanTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')).replace(/^-|-$/g, '');
-  const fileName = `${cleanId}.md`;
-  const filePath = path.join(baseDir, fileName);
+  const wantedId = (options.id || cleanTitle).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'rule';
 
   const frontmatter: Record<string, any> = {
-    id: cleanId,
-    title: options.title || cleanId,
+    title: options.title || wantedId,
     priority: options.priority ?? 50,
     tags: options.tags || []
   };
@@ -45,12 +41,12 @@ export function addRule(
     frontmatter.alwaysApply = options.alwaysApply;
   }
 
-  const fileContent = `---\n${yaml.stringify(frontmatter)}---\n\n${options.content.trim()}\n`;
-  fs.writeFileSync(filePath, fileContent, 'utf-8');
+  const cleanId = writeNewFile(baseDir, wantedId, '.md', id => `---\n${yaml.stringify({ id, ...frontmatter })}---\n\n${options.content.trim()}\n`);
+  const fileName = `${cleanId}.md`;
 
   const rule: Rule = {
     id: cleanId,
-    title: options.title || cleanId,
+    title: options.title || wantedId,
     content: options.content.trim(),
     tags: options.tags || [],
     priority: options.priority ?? 50,
@@ -60,7 +56,7 @@ export function addRule(
     alwaysApply: options.alwaysApply
   };
 
-  return { filePath, rule };
+  return { filePath: path.join(baseDir, fileName), rule };
 }
 
 export function listAllRules(projectRoot: string): { global: Rule[]; local: Rule[] } {

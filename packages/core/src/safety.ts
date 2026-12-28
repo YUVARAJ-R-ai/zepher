@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { WATERMARK_HEADER, WATERMARK_FOOTER } from './constants.js';
 
 export function calculateChecksum(content: string): string {
-  return crypto.createHash('sha256').update(content.trim()).digest('hex').slice(0, 12);
+  return crypto.createHash('sha256').update(content.replace(/\r\n/g, '\n').trim()).digest('hex').slice(0, 12);
 }
 
 export function generateWatermark(checksum: string): string {
@@ -19,11 +19,23 @@ export function isWatermarked(filePath: string): boolean {
 }
 
 export function stripWatermark(content: string): string {
-  const footerIdx = content.indexOf(WATERMARK_FOOTER);
-  if (footerIdx !== -1) {
-    return content.slice(footerIdx + WATERMARK_FOOTER.length).trim();
-  }
-  return content.trim();
+  const start = content.indexOf(WATERMARK_HEADER);
+  const footerIdx = content.indexOf(WATERMARK_FOOTER, start);
+  if (start === -1 || footerIdx === -1) return content.trim();
+  return (content.slice(0, start) + content.slice(footerIdx + WATERMARK_FOOTER.length).replace(/^(\r?\n){1,2}/, '')).trim();
+}
+
+/** Settings between "---" lines only count when they come first in the file, so the mark goes below them. */
+export function addWatermark(content: string): string {
+  const settings = /^---\n[\s\S]*?\n---\n/.exec(content)?.[0] ?? '';
+  return settings + generateWatermark(calculateChecksum(content)) + content.slice(settings.length);
+}
+
+/** Compares a generated file with the checksum written into it. */
+export function isHandEdited(filePath: string): boolean {
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const mark = content.slice(content.indexOf(WATERMARK_HEADER), content.indexOf(WATERMARK_FOOTER));
+  return /Checksum: ([a-f0-9]+)/.exec(mark)?.[1] !== calculateChecksum(stripWatermark(content));
 }
 
 export interface WriteCheckResult {
@@ -52,6 +64,15 @@ export function checkFileWriteSafety(filePath: string, force: boolean = false): 
     };
   }
 
+  if (isHandEdited(filePath)) {
+    return {
+      canWrite: false,
+      reason: `File "${path.basename(filePath)}" was edited by hand. Move your changes into a rule ("zepher rule add"), then use "--force" to overwrite.`,
+      isExisting: true,
+      isWatermarked: true
+    };
+  }
+
   return { canWrite: true, isExisting: true, isWatermarked: true };
 }
 
@@ -61,15 +82,12 @@ export function safeWriteFile(filePath: string, content: string, force: boolean 
     return { success: false, message: safety.reason || 'Safety check failed.' };
   }
 
-  const checksum = calculateChecksum(content);
-  const finalContent = generateWatermark(checksum) + content;
-
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  fs.writeFileSync(filePath, finalContent, 'utf-8');
+  fs.writeFileSync(filePath, addWatermark(content), 'utf-8');
   return { success: true, message: `Successfully wrote ${path.basename(filePath)}` };
 }
 
@@ -90,12 +108,16 @@ export function deepMergeJson(target: Record<string, any>, patch: Record<string,
 }
 
 export function safeMergeJsonFile(filePath: string, patch: Record<string, any>): { success: boolean; message: string } {
-  let current: Record<string, any> = {};
-  if (fs.existsSync(filePath)) {
+  let current: any = {};
+  const raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : '';
+  if (raw.trim()) {
     try {
-      current = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      current = JSON.parse(raw);
     } catch {
-      current = {};
+      current = undefined;
+    }
+    if (typeof current !== 'object' || current === null || Array.isArray(current)) {
+      return { success: false, message: `"${path.basename(filePath)}" is not plain JSON (a comment or a typo?), so it was left alone. Fix it and run this again.` };
     }
   }
 

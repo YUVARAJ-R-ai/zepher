@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AgentAdapter, UnifiedZepherState, AdapterOutput } from '@zepher/core';
-import { formatHooksPrompt, formatVaultPrompt } from './common.js';
+import { formatHooksPrompt } from './common.js';
 
 export const copilotAdapter: AgentAdapter = {
   id: 'copilot',
@@ -11,7 +11,7 @@ export const copilotAdapter: AgentAdapter = {
     return fs.existsSync(path.join(projectRoot, '.github/copilot-instructions.md')) ||
       fs.existsSync(path.join(projectRoot, '.github'));
   },
-  compile(state: UnifiedZepherState, projectRoot: string): AdapterOutput {
+  compile(state: UnifiedZepherState): AdapterOutput {
     let content = `# GitHub Copilot Workspace Instructions\n\n`;
 
     if (state.rules.length > 0) {
@@ -24,11 +24,6 @@ export const copilotAdapter: AgentAdapter = {
     const hooksSection = formatHooksPrompt(state.hooks);
     if (hooksSection) {
       content += hooksSection + '\n';
-    }
-
-    const vaultSection = formatVaultPrompt(projectRoot);
-    if (vaultSection) {
-      content += vaultSection + '\n';
     }
 
     if (state.skills.length > 0) {
@@ -51,54 +46,5 @@ export const copilotAdapter: AgentAdapter = {
         }
       ]
     };
-  },
-  import(content: string, filePath: string): Partial<UnifiedZepherState> {
-    const rules = [];
-    const lines = content.split('\n');
-    let currentTitle = '';
-    let currentContent: string[] = [];
-
-    for (const line of lines) {
-      if (line.startsWith('### ')) {
-        if (currentTitle && currentContent.length > 0) {
-          rules.push({
-            id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title: currentTitle,
-            content: currentContent.join('\n').trim(),
-            scope: 'local' as const,
-            priority: 50
-          });
-          currentContent = [];
-        }
-        currentTitle = line.replace(/^###\s+/, '').trim();
-      } else if (line.startsWith('## ') || line.startsWith('# ')) {
-        if (currentTitle && currentContent.length > 0) {
-          rules.push({
-            id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title: currentTitle,
-            content: currentContent.join('\n').trim(),
-            scope: 'local' as const,
-            priority: 50
-          });
-          currentContent = [];
-          currentTitle = '';
-        }
-      } else if (currentTitle) {
-        currentContent.push(line);
-      }
-    }
-
-    if (currentTitle && currentContent.length > 0) {
-      rules.push({
-        id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-        title: currentTitle,
-        content: currentContent.join('\n').trim(),
-        scope: 'local' as const,
-        priority: 50
-      });
-    }
-
-    return { rules };
   }
 };
-

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
 import { AgentAdapter, UnifiedZepherState, AdapterOutput, FileOutput } from '@zepher/core';
-import { formatHooksPrompt, formatVaultPrompt } from './common.js';
+import { formatHooksPrompt } from './common.js';
 
 export const cursorAdapter: AgentAdapter = {
   id: 'cursor',
@@ -12,7 +12,7 @@ export const cursorAdapter: AgentAdapter = {
     return fs.existsSync(path.join(projectRoot, '.cursorrules')) ||
       fs.existsSync(path.join(projectRoot, '.cursor'));
   },
-  compile(state: UnifiedZepherState, projectRoot: string): AdapterOutput {
+  compile(state: UnifiedZepherState): AdapterOutput {
     const files: FileOutput[] = [];
 
     // Separate glob-scoped rules from general/always-apply rules
@@ -59,11 +59,6 @@ ${rule.content.trim()}
       content += hooksSection;
     }
 
-    const vaultSection = formatVaultPrompt(projectRoot);
-    if (vaultSection) {
-      content += vaultSection;
-    }
-
     if (state.skills.length > 0) {
       content += `## Project Skills & Workflows\n`;
       for (const skill of state.skills) {
@@ -85,6 +80,7 @@ ${rule.content.trim()}
 
     return {
       files,
+      ownedDir: '.cursor/rules',
       jsonMerges: [
         {
           path: '.cursor/mcp.json',
@@ -99,41 +95,5 @@ ${rule.content.trim()}
         }
       ]
     };
-  },
-  import(content: string, filePath: string): Partial<UnifiedZepherState> {
-    const rules = [];
-    const lines = content.split('\n');
-    let currentTitle = 'Imported Cursor Rule';
-    let currentContent: string[] = [];
-
-    for (const line of lines) {
-      if (line.startsWith('### ') || line.startsWith('## ')) {
-        if (currentContent.length > 0) {
-          rules.push({
-            id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title: currentTitle,
-            content: currentContent.join('\n').trim(),
-            scope: 'local' as const,
-            priority: 50
-          });
-          currentContent = [];
-        }
-        currentTitle = line.replace(/^#+\s+/, '').trim();
-      } else {
-        currentContent.push(line);
-      }
-    }
-
-    if (currentContent.length > 0) {
-      rules.push({
-        id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-        title: currentTitle,
-        content: currentContent.join('\n').trim(),
-        scope: 'local' as const,
-        priority: 50
-      });
-    }
-
-    return { rules };
   }
 };

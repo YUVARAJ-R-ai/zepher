@@ -34,3 +34,22 @@ jobs:
 
       - name: Verify agent configs are in sync with .zepher/
         run: node apps/cli/bin/zepher.js verify
+
+  # The main key is kept in a different place on each system. Only the real one can show that it works.
+  key-storage:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 9
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: node apps/cli/check-key-storage.mjs

@@ -86,8 +86,10 @@ export function completePhase(projectRoot: string, name: string, phaseId: string
     return { success: false, message: progress.next ? `Phase '${phaseId}' is not next; complete '${progress.next}' first` : `Workflow ${name} is already complete` };
   }
   if (phase.validate) {
+    // npm cannot check a project that pnpm manages.
+    const usesPnpm = phase.validate.startsWith('npm ') && fs.existsSync(path.join(projectRoot, 'pnpm-lock.yaml'));
     try {
-      run(phase.validate, projectRoot);
+      run(usesPnpm ? `npx p${phase.validate}` : phase.validate, projectRoot);
     } catch (e: any) {
       return { success: false, message: `Validation failed for '${phaseId}' (${phase.validate}): ${e.message || e}` };
     }

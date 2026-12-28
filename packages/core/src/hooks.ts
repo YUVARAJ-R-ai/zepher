@@ -1,16 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import yaml from 'yaml';
-import { ZEPHER_DIR, GLOBAL_ZEPHER_DIR, HOOKS_DIR } from './constants.js';
+import { ZEPHER_DIR, GLOBAL_ZEPHER_DIR, HOOKS_DIR, VALID_HOOK_STAGES } from './constants.js';
 import { Hook } from './types.js';
+import { runGit } from './git.js';
 import { loadHooksFromDir } from './state-resolver.js';
-
-export const VALID_HOOK_STAGES: Hook['stage'][] = [
-  'pre-sync',
-  'post-sync',
-  'pre-commit',
-  'post-commit'
-];
 
 export function addHook(options: {
   name: string;
@@ -84,20 +78,21 @@ export function removeHook(
     // Check inside yaml list
     if (ext === '.yaml' || ext === '.yml' || ext === '.json') {
       const filePath = path.join(baseDir, file);
+      const save = (data: unknown): void => fs.writeFileSync(filePath, ext === '.json' ? JSON.stringify(data, null, 2) + '\n' : yaml.stringify(data));
       try {
         const raw = fs.readFileSync(filePath, 'utf-8');
         const parsed = ext === '.json' ? JSON.parse(raw) : yaml.parse(raw);
         if (Array.isArray(parsed)) {
           const filtered = parsed.filter((h: any) => h.name !== name);
           if (filtered.length !== parsed.length) {
-            fs.writeFileSync(filePath, yaml.stringify(filtered), 'utf-8');
+            save(filtered);
             return true;
           }
         } else if (parsed && parsed.hooks && Array.isArray(parsed.hooks)) {
           const filtered = parsed.hooks.filter((h: any) => h.name !== name);
           if (filtered.length !== parsed.hooks.length) {
             parsed.hooks = filtered;
-            fs.writeFileSync(filePath, yaml.stringify(parsed), 'utf-8');
+            save(parsed);
             return true;
           }
         }
@@ -113,13 +108,21 @@ export function removeHook(
 const GIT_HOOK_START = '# --- BEGIN ZEPHER HOOK BRIDGE ---';
 const GIT_HOOK_END = '# --- END ZEPHER HOOK BRIDGE ---';
 
-export function installGitHooks(projectRoot: string): { success: boolean; message: string } {
-  const gitDir = path.join(projectRoot, '.git');
-  if (!fs.existsSync(gitDir)) {
-    return { success: false, message: 'Not a git repository (no .git directory found).' };
-  }
+/** Where git looks for hooks: shared by all worktrees, or a folder of the project's own choice. */
+function gitHooksDir(projectRoot: string): string | undefined {
+  if (!fs.existsSync(path.join(projectRoot, '.git'))) return undefined;
+  const dir = runGit(projectRoot, 'rev-parse', '--git-path', 'hooks');
+  return dir ? path.resolve(projectRoot, dir) : undefined;
+}
 
-  const hooksDir = path.join(gitDir, 'hooks');
+export function installGitHooks(projectRoot: string): { success: boolean; message: string } {
+  const hooksDir = gitHooksDir(projectRoot);
+  if (!hooksDir) {
+    return { success: false, message: 'Not a git repository (no .git found here).' };
+  }
+  if (runGit(projectRoot, 'config', '--global', '--get', 'core.hooksPath') && !runGit(projectRoot, 'config', '--local', '--get', 'core.hooksPath')) {
+    return { success: false, message: `Git uses one hooks folder for all your projects (${hooksDir}), so nothing was changed. Add "zepher hook run pre-commit" there yourself.` };
+  }
   if (!fs.existsSync(hooksDir)) {
     fs.mkdirSync(hooksDir, { recursive: true });
   }
@@ -164,8 +167,9 @@ ${GIT_HOOK_END}`;
 }
 
 export function uninstallGitHooks(projectRoot: string): { success: boolean; message: string } {
-  const preCommitPath = path.join(projectRoot, '.git', 'hooks', 'pre-commit');
-  if (!fs.existsSync(preCommitPath)) {
+  const hooksDir = gitHooksDir(projectRoot);
+  const preCommitPath = hooksDir && path.join(hooksDir, 'pre-commit');
+  if (!preCommitPath || !fs.existsSync(preCommitPath)) {
     return { success: true, message: 'No pre-commit hook found.' };
   }
 

@@ -1,17 +1,15 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { saveMemory, searchMemory, readMemory } from '@zepher/memory';
+import { saveMemory, searchMemory } from '@zepher/memory';
 import { generateContext } from '@zepher/context';
 import { createTask, listTasks, completeTask, blockTask } from '@zepher/tasks';
 import { createDecision, listDecisions } from '@zepher/decisions';
 import { createHandoff } from '@zepher/sessions';
-import { getStatus, resolveUnifiedState, addRule, getVaultItemStatuses, getAssetStatuses } from '@zepher/core';
-import { getAllIntegrations } from '@zepher/integrations';
+import { resolveUnifiedState, addRule, getVaultItemStatuses, getAssetStatuses } from '@zepher/core';
 import { listAllSkills } from '@zepher/skills';
 import { runSync } from '@zepher/adapters';
 import { listWorkflows, getWorkflowProgress } from '@zepher/workflows';
-import path from 'path';
 
 export const server = new Server({ name: 'zepher', version: '0.4.0' }, { capabilities: { tools: {} } });
 
@@ -109,7 +107,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'zepher_sync',
-    description: 'Trigger synchronization of Zepher rules/skills to vendor agent configs (.cursorrules, CLAUDE.md, etc.)',
+    description: 'Trigger synchronization of Zepher rules/skills to vendor agent configs (.cursorrules, CLAUDE.md, etc.). Does not run the project\'s sync hooks: the user does that with `zepher sync`',
     inputSchema: {
       type: 'object',
       properties: {
@@ -264,6 +262,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const syncRes = await runSync(projectRoot, {
           dryRun: Boolean(args.dryRun),
           force: Boolean(args.force),
+          skipHooks: true,
           adapter: args.adapter ? String(args.adapter) : undefined
         });
         return { content: [{ type: 'text', text: JSON.stringify(syncRes, null, 2) }] };
@@ -291,6 +290,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 export async function runServer() {
+  console.log = console.error; // Stdout carries the protocol only.
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error('Zepher MCP server running on stdio');

@@ -28,7 +28,7 @@ describe('generateContext vault & asset section', () => {
     trackVaultFile(root, '.env');
     write('a.env', 'B=2');
     trackVaultFile(root, 'a.env');
-    sealVault(root, 'pw');
+    sealVault(root, 'made-up-password');
     const out = generateContext(root);
     expect(out).toContain('## Team Vault & Asset Status\n- Tracked Secrets: 2 (All sealed & clean)');
     expect(out).not.toContain('Tracked Assets');
@@ -38,7 +38,7 @@ describe('generateContext vault & asset section', () => {
   it('lists dirty and unsealed secrets', () => {
     write('.env', 'A=1');
     trackVaultFile(root, '.env');
-    sealVault(root, 'pw');
+    sealVault(root, 'made-up-password');
     write('.env', 'A=changed');
     const cfg = loadVaultConfig(root);
     cfg.items.push({ path: 'db/seed.sql', type: 'seed' });
@@ -77,7 +77,7 @@ describe('generateContext vault & asset section', () => {
     if (process.getuid?.() === 0) return; // root ignores file modes
     write('.env', 'A=1');
     trackVaultFile(root, '.env');
-    sealVault(root, 'pw');
+    sealVault(root, 'made-up-password');
     fs.chmodSync(path.join(root, '.env'), 0o000);
     try {
       expect(generateContext(root)).toContain('- Vault/asset status unavailable:');

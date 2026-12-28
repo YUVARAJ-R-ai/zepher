@@ -5,8 +5,6 @@ import {
   SESSIONS_DIR, HANDOFFS_DIR, CONTEXT_DIR, RESEARCH_DIR, LOCAL_DIR,
   SKILLS_DIR, RULES_DIR, HOOKS_DIR, CONFIG_FILE
 } from './constants.js';
-import { DEFAULT_CONFIG } from './config.js';
-import yaml from 'yaml';
 
 export async function initGlobalZepher(): Promise<void> {
   if (!fs.existsSync(GLOBAL_ZEPHER_DIR)) {
@@ -23,10 +21,7 @@ export async function initGlobalZepher(): Promise<void> {
 
   const configPath = path.join(GLOBAL_ZEPHER_DIR, CONFIG_FILE);
   if (!fs.existsSync(configPath)) {
-    fs.writeFileSync(configPath, yaml.stringify({
-      ...DEFAULT_CONFIG,
-      scope: 'global'
-    }));
+    fs.writeFileSync(configPath, 'version: 1\n');
   }
 
   // Add a sample global rule if empty
@@ -91,7 +86,7 @@ export async function initZepher(projectRoot: string, options: { global?: boolea
 
   const configPath = path.join(zepherPath, CONFIG_FILE);
   if (!fs.existsSync(configPath)) {
-    fs.writeFileSync(configPath, yaml.stringify(DEFAULT_CONFIG));
+    fs.writeFileSync(configPath, 'version: 1\n');
   }
 
   // Create default memory files if they don't exist
