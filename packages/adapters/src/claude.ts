@@ -1,18 +1,18 @@
 import fs from 'fs';
 import path from 'path';
 import { AgentAdapter, UnifiedZepherState, AdapterOutput } from '@zepher/core';
-import { formatHooksPrompt, formatVaultPrompt } from './common.js';
+import { formatHooksPrompt } from './common.js';
 
 export const claudeAdapter: AgentAdapter = {
   id: 'claude',
   name: 'Claude Code',
-  targetFiles: ['CLAUDE.md', '.claude.json'],
+  targetFiles: ['CLAUDE.md', '.mcp.json'],
   detect(projectRoot: string) {
     return fs.existsSync(path.join(projectRoot, 'CLAUDE.md')) ||
       fs.existsSync(path.join(projectRoot, '.claude')) ||
-      fs.existsSync(path.join(projectRoot, '.claude.json'));
+      fs.existsSync(path.join(projectRoot, '.mcp.json'));
   },
-  compile(state: UnifiedZepherState, projectRoot: string): AdapterOutput {
+  compile(state: UnifiedZepherState): AdapterOutput {
     let content = `@AGENTS.md\n\n# CLAUDE.md — Instructions for Claude Code\n\n`;
 
     if (state.rules.length > 0) {
@@ -26,11 +26,6 @@ export const claudeAdapter: AgentAdapter = {
     const hooksSection = formatHooksPrompt(state.hooks);
     if (hooksSection) {
       content += hooksSection + '\n';
-    }
-
-    const vaultSection = formatVaultPrompt(projectRoot);
-    if (vaultSection) {
-      content += vaultSection + '\n';
     }
 
     if (state.skills.length > 0) {
@@ -56,7 +51,7 @@ export const claudeAdapter: AgentAdapter = {
       ],
       jsonMerges: [
         {
-          path: '.claude.json',
+          path: '.mcp.json',
           patch: {
             mcpServers: {
               zepher: {
@@ -68,30 +63,5 @@ export const claudeAdapter: AgentAdapter = {
         }
       ]
     };
-  },
-  import(content: string, filePath: string): Partial<UnifiedZepherState> {
-    const rules = [];
-    const sections = content.split(/\n(?=##?\s+)/);
-
-    for (const section of sections) {
-      const trimmed = section.trim();
-      if (!trimmed || trimmed.startsWith('@AGENTS.md')) continue;
-
-      const lines = trimmed.split('\n');
-      const titleLine = lines[0].replace(/^#+\s+/, '').trim();
-      const body = lines.slice(1).join('\n').trim();
-
-      if (body) {
-        rules.push({
-          id: titleLine.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-          title: titleLine,
-          content: body,
-          scope: 'local' as const,
-          priority: 50
-        });
-      }
-    }
-
-    return { rules };
   }
 };

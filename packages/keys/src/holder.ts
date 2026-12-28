@@ -19,8 +19,8 @@ export interface KeyHolder {
 
 const SERVICE = 'zepher';
 
-function call(command: string, args: string[], input?: string, timeout = 1500): { status: number | null; stdout: string } {
-  const res = spawnSync(command, args, { input: input ?? '', encoding: 'utf-8', timeout, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+function call(command: string, args: string[], input?: string, timeout = 1500, env = process.env): { status: number | null; stdout: string } {
+  const res = spawnSync(command, args, { input: input ?? '', encoding: 'utf-8', timeout, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   if (res.error) {
     throw new KeyError('keyring_unavailable', 'The login keyring did not answer. Log in to your desktop (or start the keyring) and try again.');
   }
@@ -74,8 +74,11 @@ const macKeychain: KeyHolder = {
   }
 };
 
-const powershell = (script: string, input: string): { status: number | null; stdout: string } =>
-  call('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], input, 10_000);
+/** PowerShell 7 hands its own module folder down, and Windows PowerShell cannot load the encryption commands from there. */
+const powershell = (script: string, input: string): { status: number | null; stdout: string } => {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
+  return call('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], input, 10_000, env);
+};
 
 /** Windows locks the file to the logged-in user (DPAPI), so there is no separate locked state. */
 const windowsDpapi = (dir: string): KeyHolder => {

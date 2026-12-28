@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
-import { ZEPHER_DIR, HANDOFFS_DIR, TASKS_DIR } from '@zepher/core';
+import { ZEPHER_DIR, HANDOFFS_DIR, TASKS_DIR, refuseSecrets, runGit, writeNewFile } from '@zepher/core';
 
 export interface CreateHandoffOptions {
   objective?: string;
@@ -12,32 +11,16 @@ export interface CreateHandoffOptions {
 }
 
 export function createHandoff(projectRoot: string, options: CreateHandoffOptions = {}): string {
-  const dirPath = path.join(projectRoot, ZEPHER_DIR, HANDOFFS_DIR);
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
+  refuseSecrets(options.objective, options.notes, options.completed, options.blockers, options.nextActions);
 
   const now = new Date();
   const dateStr = now.toISOString().replace(/[:.]/g, '-').substring(0, 16);
-  const fileName = `${dateStr}.md`;
 
   // 1. Collect Git Info
-  let branch = 'unknown';
-  let recentCommits = '';
-  let filesChanged = '';
-  try {
-    branch = execSync('git rev-parse --abbrev-ref HEAD 2>/dev/null', { cwd: projectRoot, encoding: 'utf-8' }).trim();
-    const logOutput = execSync('git log -n 3 --oneline 2>/dev/null', { cwd: projectRoot, encoding: 'utf-8' }).trim();
-    if (logOutput) {
-      recentCommits = logOutput.split('\n').map(l => `- \`${l}\``).join('\n');
-    }
-    const statusOutput = execSync('git status --short 2>/dev/null', { cwd: projectRoot, encoding: 'utf-8' }).trim();
-    if (statusOutput) {
-      filesChanged = statusOutput.split('\n').map(l => `- \`${l}\``).join('\n');
-    }
-  } catch {
-    // Non-git environment
-  }
+  const list = (output: string | undefined): string => output ? output.split('\n').map(l => `- \`${l}\``).join('\n') : '';
+  const branch = runGit(projectRoot, 'rev-parse', '--abbrev-ref', 'HEAD') || 'unknown';
+  const recentCommits = list(runGit(projectRoot, 'log', '-n', '3', '--oneline'));
+  const filesChanged = list(runGit(projectRoot, 'status', '--short'));
 
   // 2. Collect Active Tasks
   const activeTasksDir = path.join(projectRoot, ZEPHER_DIR, TASKS_DIR, 'active');
@@ -104,6 +87,5 @@ export function createHandoff(projectRoot: string, options: CreateHandoffOptions
     content += `Review project context and pick up next task.\n`;
   }
 
-  fs.writeFileSync(path.join(dirPath, fileName), content.trim() + '\n', 'utf-8');
-  return fileName;
+  return writeNewFile(path.join(projectRoot, ZEPHER_DIR, HANDOFFS_DIR), dateStr, '.md', () => content.trim() + '\n') + '.md';
 }

@@ -64,7 +64,6 @@ Modern AI coding agents (**Claude Code**, **Cursor**, **Windsurf**, **GitHub Cop
                                [ Zepher Unified Engine v0.3.1 ]
                                  ├── Watch Daemon (auto-sync)
                                  ├── Drift Verifier (CI/CD)
-                                 ├── AI Schema Masker (anti-leak)
                                  └── Skills Harvester & Symlinker
                                               │
          ┌───────────────────┬────────────────┴───────┬───────────────────┐
@@ -75,7 +74,7 @@ Modern AI coding agents (**Claude Code**, **Cursor**, **Windsurf**, **GitHub Cop
     └────┬─────┘       └─────┬─────┘            └─────┬─────┘       └─────┬─────┘
          ▼                   ▼                        ▼                   ▼
     .cursorrules &     CLAUDE.md,               .windsurfrules      .github/ &
-  .cursor/rules/*.mdc  .claude.json, &                              .gemini/rules/ &
+  .cursor/rules/*.mdc  .mcp.json, &                                .gemini/rules/ &
                        ~/.claude/skills/                            ~/.gemini/.../skills/
 ```
 
@@ -183,15 +182,6 @@ zepher import
 ```
 Zepher automatically scans existing `.cursorrules`, `CLAUDE.md`, `.windsurfrules`, and `copilot-instructions.md`, extracts individual rules, and preserves your setup inside `.zepher/rules/`.
 
-### 7. 🔌 External Intelligence Integrations
-Zepher coordinates with external tools through an interactive terminal TUI:
-```bash
-zepher integrate
-```
-- **codebase-memory-mcp:** Tactical LSP symbol navigation & definitions.
-- **Graphify:** Structural AST & semantic knowledge graphs.
-- **Everything Claude Code (ECC):** Portable engineering workflows and agent practices.
-
 ---
 
 ## 🔐 Team Vault & Asset Hub
@@ -215,7 +205,7 @@ zepher vault status
 
 - **Smart 3-Way `.env` Reconciliation:** Unsealing adds new team keys and keeps your comments and order. When a key differs, Zepher shows its name and changes nothing in that file until you choose: `--keep local` or `--keep incoming`.
 - **No built-in password:** Sealing needs a password of your own. Re-lock a vault made by an old version without one with `zepher vault reseal --old-default`.
-- **AI Context Masking:** Zepher automatically detects secrets and generates safe placeholder schema masks (e.g., `DATABASE_URL="postgresql://user:***@localhost:5432/db"`) so agents know the environment shape without exposing credentials to LLM prompts.
+- **Safe to share:** Sealing refuses files outside the project, versions you have not opened yet, and a password this vault does not use. A new password needs at least 12 characters.
 
 ### 2. 🗝️ Key Manager (`zepher key`, `zepher run`)
 Keep your own API keys in one place, for all projects (global) or for one, and use them without a plain `.env`.
@@ -297,14 +287,14 @@ All standalone developer commands are invoked via the `zepher` CLI executable. C
 |---|---|---|
 | `zepher init` | `[-g, --global]` | Initialize Zepher in current workspace (`.zepher/`) or globally (`~/.zepher`). |
 | `zepher status` | — | Display comprehensive project status, active tasks, memory state, and tracked files. |
-| `zepher doctor` | — | Run deep diagnostic health checks across environment paths, lockfiles, and integrations. |
-| `zepher capabilities` | — | Print matrix of active core features, extensions, and integration hooks. |
+| `zepher doctor` | — | Run deep diagnostic health checks across the project setup. |
+| `zepher capabilities` | — | Print matrix of active core features. |
 | `zepher agent bootstrap` | — | Bootstrap complete agent environment (`AGENTS.md`, 12 project skills, 7 agent personas). |
 
 ### 🔄 Sync, Watch, Verify & Reverse-Import
 | Command | Options / Arguments | Description |
 |---|---|---|
-| `zepher sync` | `[-d, --dry-run]`<br>`[-f, --force]`<br>`[-a, --adapter <name>]` | Compile and synchronize unified state into vendor agent files (`.cursorrules`, `CLAUDE.md`, `.windsurfrules`, `.gemini/rules/`, `.github/copilot-instructions.md`) and auto-merge MCP configurations. |
+| `zepher sync` | `[-d, --dry-run]`<br>`[-f, --force]`<br>`[-a, --adapter <name>]` | Compile and synchronize unified state into vendor agent files (`.cursorrules`, `CLAUDE.md`, `.windsurfrules`, `.gemini/rules/`, `.github/copilot-instructions.md`) and auto-merge MCP configurations. Files you edited by hand are left alone unless you add `--force`. |
 | `zepher watch` | — | Start background daemon that monitors `.zepher/` and triggers automatic re-compilation on changes. |
 | `zepher verify` | — | CI/CD drift detection engine; exits with non-zero code if committed vendor files drift from Zepher state. |
 | `zepher import` | `[-f, --force]` | Scan workspace and reverse-import pre-existing vendor configuration files into managed Zepher rules. |
@@ -326,7 +316,7 @@ All standalone developer commands are invoked via the `zepher` CLI executable. C
 | `zepher skill unpin <name>` | — | Unpin a project skill to resume inheriting the global version. |
 | `zepher skill remove <name>` | `[-g, --global]` | Remove an installed skill from local or global scope. |
 | `zepher skill harvest` | `[-l, --local]`<br>`[--overwrite]` | Scan vendor directories (`~/.gemini`, `~/.claude`) and ingest discovered skills into Zepher with deduplication. |
-| `zepher skill link` | `[--copy]` | Create symlinks (or copy files) to expose Zepher skills to Antigravity (`~/.gemini/config/skills`) and Claude Code (`~/.claude/skills`). |
+| `zepher skill link` | `[--copy]`<br>`[--overwrite]` | Create symlinks (or copy files) to expose Zepher skills to Antigravity (`~/.gemini/config/skills`) and Claude Code (`~/.claude/skills`). A skill that differs from Zepher's copy is left alone unless you add `--overwrite`. |
 
 ### 🪝 Lifecycle Hooks Engine (`zepher hook`)
 | Command | Options / Arguments | Description |
@@ -389,15 +379,6 @@ All standalone developer commands are invoked via the `zepher` CLI executable. C
 | `zepher asset track <path>` | `[-t, --tag <tag>]` | Track heavy binary, dataset, database seed, or test fixture with optional release tag. |
 | `zepher asset stash <path>` | — | Compute SHA-256 hash and stash tracked file to local or remote blob store. |
 | `zepher asset pull <path>` | — | Restore tracked binary from blob store with cryptographic checksum verification; missing `s3`/`r2` blobs are downloaded via `aws`/`rclone` when `ZEPHER_S3_BUCKET` (or `AWS_S3_BUCKET` / `R2_BUCKET`) is set. |
-
-### 🔌 Integrations & Interactive TUI (`zepher integrate`)
-| Command | Options / Arguments | Description |
-|---|---|---|
-| `zepher integrate` | — | Launch interactive Terminal UI (TUI) to browse, toggle, and inspect external agent integrations. |
-| `zepher integrate status` | — | Display status of all registered integrations (`codebase-memory-mcp`, `Graphify`, `ECC`). |
-| `zepher integrate enable <id>` | `<id>` | Enable a registered integration for the workspace. |
-| `zepher integrate disable <id>` | `<id>` | Disable a registered integration. |
-| `zepher integrate doctor` | — | Run health checks and diagnostics on external integration connectors. |
 
 ### 🚀 MCP Server Command
 | Command | Options / Arguments | Description |
@@ -479,7 +460,7 @@ flowchart LR
 ### 3. Agent Auto-Mounting Configurations
 When `zepher sync` is executed, Zepher **automatically generates and deep-merges** native MCP registrations into agent config files:
 
-#### Claude Code (`.claude.json`)
+#### Claude Code (`.mcp.json`)
 ```json
 {
   "mcpServers": {
@@ -510,7 +491,7 @@ When `zepher sync` is executed, Zepher **automatically generates and deep-merges
 | Vendor | Target Configuration | MCP Support | Hook Injection | Scoped Globs |
 |---|---|:---:|:---:|:---:|
 | **Cursor** | `.cursorrules` / `.cursor/rules/*.mdc` / `.cursor/mcp.json` | ✅ Native | ✅ | ✅ Native |
-| **Claude Code** | `CLAUDE.md` / `.claude.json` / `~/.claude/skills` | ✅ Native | ✅ | ✅ |
+| **Claude Code** | `CLAUDE.md` / `.mcp.json` / `~/.claude/skills` | ✅ Native | ✅ | ✅ |
 | **Gemini / Antigravity** | `.gemini/rules/` / `~/.gemini/config/skills` | ✅ Native | ✅ | ✅ |
 | **Windsurf** | `.windsurfrules` | Planned | ✅ | Planned |
 | **GitHub Copilot** | `.github/copilot-instructions.md` | — | ✅ | Planned |
@@ -528,7 +509,6 @@ Zepher is built as a modular TypeScript monorepo powered by **pnpm workspaces**:
 - `@zepher/memory`: Persistent facts, secret scanning, and semantic lookup.
 - `@zepher/keys`: Global and project keys, encryption (age), login keyring.
 - `@zepher/mcp`: Stdio Model Context Protocol server (v2 tools).
-- `@zepher/integrations`: Connectors for Graphify, ECC, and codebase-memory.
 
 ```bash
 # Clone and develop

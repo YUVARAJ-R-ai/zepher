@@ -5,7 +5,7 @@ import yaml from 'yaml';
 import { ZEPHER_DIR, LOCAL_DIR, VAULT_DIR, VAULT_CONFIG_FILE, VAULT_LOCKFILE } from './constants.js';
 import { VaultConfig, VaultLockfile, VaultFileType } from './types.js';
 import { acquireLock, atomicWrite, LockBusyError } from './atomic.js';
-import { parseEnvKvs, reconcileEnvFiles, Side } from './env-file.js';
+import { reconcileEnvFiles, Side } from './env-file.js';
 
 // --- File & Config Management ---
 
@@ -23,6 +23,7 @@ export function getVaultLockfilePath(projectRoot: string): string {
 
 /** Errors whose text is written by us, so it is safe to show. Anything else may quote file content. */
 class VaultError extends Error {}
+class WrongPasswordError extends VaultError {}
 
 const safeMessage = (err: any): string =>
   err instanceof VaultError || err instanceof LockBusyError ? err.message : `unexpected problem${err?.code ? ` (${err.code})` : ''}`;
@@ -138,7 +139,12 @@ export function trackVaultFile(
   autoSeal: boolean = true
 ): { success: boolean; message: string } {
   const normalizedRelPath = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  const fullPath = path.join(projectRoot, normalizedRelPath);
+  let fullPath: string;
+  try {
+    fullPath = resolveSource(projectRoot, normalizedRelPath);
+  } catch (err: any) {
+    return { success: false, message: `"${normalizedRelPath}" cannot be tracked: ${safeMessage(err)}` };
+  }
   if (!fs.existsSync(fullPath)) {
     return { success: false, message: `File "${normalizedRelPath}" does not exist in project root.` };
   }
@@ -235,6 +241,13 @@ function weakPassphrase(passphrase: string | undefined): string | undefined {
   return undefined;
 }
 
+const MIN_PASSPHRASE = 12;
+/** Only for a password that is new to the vault, so vaults with a shorter one keep working. */
+function shortPassphrase(passphrase: string): string | undefined {
+  if (passphrase.trim().length >= MIN_PASSPHRASE) return undefined;
+  return `A new vault password needs at least ${MIN_PASSPHRASE} characters, because anyone who gets the locked files can keep guessing. Nothing was sealed.`;
+}
+
 /** The path hash keeps names apart that differ only in punctuation, such as a/.env and a.env. */
 function envelopeName(relPath: string): string {
   const readable = relPath.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
@@ -253,8 +266,15 @@ function resolveInside(projectRoot: string, relPath: string): string {
   const outside = (p: string): boolean => p !== root && !p.startsWith(root + path.sep);
   if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel) || full === root || outside(full)
     || outside(fs.realpathSync(parent)) || rel.split('/').some(part => part.toLowerCase() === '.git')) {
-    throw new VaultError('it points outside the project, so it was skipped. Someone may have tampered with this vault.');
+    throw new VaultError('it points outside the project, so it was skipped. If you did not add it, someone may have tampered with this vault.');
   }
+  return full;
+}
+
+/** Like resolveInside, for reading: the file must not be a link that leads out of the project either. */
+function resolveSource(projectRoot: string, relPath: string): string {
+  const full = resolveInside(projectRoot, relPath);
+  if (fs.existsSync(full)) resolveInside(projectRoot, path.relative(fs.realpathSync(projectRoot), fs.realpathSync(full)));
   return full;
 }
 
@@ -275,7 +295,7 @@ function openEnvelope(projectRoot: string, relPath: string, envelopeFile: string
       return decryptPayload(envelope, passphrase);
     } catch { /* Wrong password or damaged: try the next one. */ }
   }
-  throw new VaultError('the password is wrong or the locked copy is damaged.');
+  throw new WrongPasswordError('the password is wrong or the locked copy is damaged.');
 }
 
 /** Copies a vault made by 0.3.1 or older aside before its files change shape. */
@@ -300,6 +320,24 @@ function swapLockfile(projectRoot: string, before: string[], lockfile: VaultLock
   }
 }
 
+/** Opens what is sealed now. Throws when the password is not the one this vault uses. */
+function openSealed(projectRoot: string, lockfile: VaultLockfile, passphrase: string): { opened: Map<string, Buffer>; unreadable: Set<string> } {
+  const opened = new Map<string, Buffer>();
+  const unreadable = new Set<string>();
+  for (const [relPath, entry] of Object.entries(lockfile.files)) {
+    try {
+      opened.set(relPath, openEnvelope(projectRoot, relPath, entry.envelopeFile, [passphrase]));
+    } catch (err) {
+      // A missing or mixed-up locked copy holds nothing to lose: sealing again is the repair.
+      if (err instanceof WrongPasswordError) unreadable.add(relPath);
+    }
+  }
+  if (opened.size === 0 && unreadable.size > 0) {
+    throw new VaultError('This is not the password this vault uses now. To change it, run "zepher vault reseal". Nothing was sealed.');
+  }
+  return { opened, unreadable };
+}
+
 export function sealVault(projectRoot: string, passphrase: string): { sealedCount: number; errors: string[] } {
   const weak = weakPassphrase(passphrase);
   if (weak) return { sealedCount: 0, errors: [weak] };
@@ -313,18 +351,29 @@ export function sealVault(projectRoot: string, passphrase: string): { sealedCoun
       const lockfile = loadVaultLockfile(projectRoot);
       const state = loadLocalState(projectRoot);
       const before = Object.values(lockfile.files).map(e => e.envelopeFile);
+      const { opened, unreadable } = openSealed(projectRoot, lockfile, passphrase);
+      const short = opened.size === 0 ? shortPassphrase(passphrase) : undefined;
+      if (short) throw new VaultError(short);
       backupLegacyVault(projectRoot, lockfile);
 
       for (const item of config.items) {
-        const fullPath = path.join(projectRoot, item.path);
+        let fullPath: string;
+        try {
+          fullPath = resolveSource(projectRoot, item.path);
+        } catch (err: any) {
+          errors.push(`${item.path}: ${safeMessage(err)}`);
+          continue;
+        }
         if (!fs.existsSync(fullPath)) {
           errors.push(`Missing source file: ${item.path}`);
           continue;
         }
-        const known = state[item.path];
         const current = lockfile.files[item.path];
-        if (known && current && known.sealedAt !== current.sealedAt) {
-          errors.push(`${item.path}: the vault has a newer version that you have not opened. Run "zepher vault unseal" first.`);
+        const newest = opened.get(item.path);
+        // Without a record on this computer, the only safe case is a file equal to the sealed one.
+        if (current && state[item.path]?.sealedAt !== current.sealedAt
+          && (newest ? !newest.equals(fs.readFileSync(fullPath)) : unreadable.has(item.path))) {
+          errors.push(`${item.path}: the vault has a version that you have not opened here. Run "zepher vault unseal" first.`);
           continue;
         }
         try {
@@ -358,7 +407,7 @@ export function resealVault(
   oldPassphrases: string[],
   newPassphrase: string
 ): { resealedCount: number; errors: string[] } {
-  const weak = weakPassphrase(newPassphrase);
+  const weak = weakPassphrase(newPassphrase) ?? shortPassphrase(newPassphrase);
   if (weak) return { resealedCount: 0, errors: [weak] };
   if (!hasVault(projectRoot)) return { resealedCount: 0, errors: ['This project has no vault.'] };
   const errors: string[] = [];
@@ -464,34 +513,6 @@ export function unsealVault(
     errors.push(safeMessage(err));
   }
   return { unsealedCount, errors, conflicts };
-}
-
-// --- AI Context Guard: Generate Safe .env Signatures ---
-
-export function generateSafeEnvSchema(envContent: string): string {
-  const map = parseEnvKvs(envContent);
-  if (map.size === 0) return '';
-
-  let doc = `## Environment Variable Signatures (Values Masked by Zepher Vault)\n`;
-  doc += `_These variables are available at runtime. Never expose raw secret credentials in generated code._\n\n`;
-
-  for (const key of map.keys()) {
-    let inferredType = 'string';
-    const lower = key.toLowerCase();
-    if (lower.includes('port') || lower.includes('timeout') || lower.includes('limit')) {
-      inferredType = 'number';
-    } else if (lower.includes('enable') || lower.includes('debug') || lower.includes('bool') || lower.includes('flag')) {
-      inferredType = 'boolean';
-    } else if (lower.includes('url') || lower.includes('uri') || lower.includes('host')) {
-      inferredType = 'string (URL/Host)';
-    } else if (lower.includes('key') || lower.includes('secret') || lower.includes('token') || lower.includes('password')) {
-      inferredType = 'string (Sensitive Secret)';
-    }
-
-    doc += `- \`${key}\`: \`${inferredType}\`\n`;
-  }
-
-  return doc + '\n';
 }
 
 // --- Pre-Commit Dirty Shield ---

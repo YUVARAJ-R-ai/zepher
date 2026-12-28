@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AgentAdapter, UnifiedZepherState, AdapterOutput } from '@zepher/core';
-import { formatHooksPrompt, formatVaultPrompt } from './common.js';
+import { formatHooksPrompt } from './common.js';
 
 export const geminiAdapter: AgentAdapter = {
   id: 'gemini',
@@ -10,7 +10,7 @@ export const geminiAdapter: AgentAdapter = {
   detect(projectRoot: string) {
     return fs.existsSync(path.join(projectRoot, '.gemini'));
   },
-  compile(state: UnifiedZepherState, projectRoot: string): AdapterOutput {
+  compile(state: UnifiedZepherState): AdapterOutput {
     let content = `# Zepher Unified Rules for Antigravity / Gemini\n\n`;
 
     if (state.rules.length > 0) {
@@ -23,11 +23,6 @@ export const geminiAdapter: AgentAdapter = {
     const hooksSection = formatHooksPrompt(state.hooks);
     if (hooksSection) {
       content += hooksSection + '\n';
-    }
-
-    const vaultSection = formatVaultPrompt(projectRoot);
-    if (vaultSection) {
-      content += vaultSection + '\n';
     }
 
     if (state.skills.length > 0) {
@@ -52,53 +47,5 @@ export const geminiAdapter: AgentAdapter = {
         }
       ]
     };
-  },
-  import(content: string, filePath: string): Partial<UnifiedZepherState> {
-    const rules = [];
-    const lines = content.split('\n');
-    let currentTitle = '';
-    let currentContent: string[] = [];
-
-    for (const line of lines) {
-      if (line.startsWith('### ')) {
-        if (currentTitle && currentContent.length > 0) {
-          rules.push({
-            id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title: currentTitle,
-            content: currentContent.join('\n').trim(),
-            scope: 'local' as const,
-            priority: 50
-          });
-          currentContent = [];
-        }
-        currentTitle = line.replace(/^###\s+/, '').replace(/\s*\(Scope: [a-z]+\)$/, '').replace(/\s*\(Priority: \d+\)$/, '').trim();
-      } else if (line.startsWith('## ') || line.startsWith('# ')) {
-        if (currentTitle && currentContent.length > 0) {
-          rules.push({
-            id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title: currentTitle,
-            content: currentContent.join('\n').trim(),
-            scope: 'local' as const,
-            priority: 50
-          });
-          currentContent = [];
-          currentTitle = '';
-        }
-      } else if (currentTitle) {
-        currentContent.push(line);
-      }
-    }
-
-    if (currentTitle && currentContent.length > 0) {
-      rules.push({
-        id: currentTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-        title: currentTitle,
-        content: currentContent.join('\n').trim(),
-        scope: 'local' as const,
-        priority: 50
-      });
-    }
-
-    return { rules };
   }
 };

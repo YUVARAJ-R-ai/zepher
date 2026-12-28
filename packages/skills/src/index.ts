@@ -1,27 +1,11 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { 
   ZEPHER_DIR, GLOBAL_ZEPHER_DIR, SKILLS_DIR, 
-  loadSkillsFromDir, loadLockfile, saveLockfile, SkillMeta 
+  isSafeName, loadSkillsFromDir, loadLockfile, saveLockfile, SkillMeta 
 } from '@zepher/core';
-
-export function installSkill(projectRoot: string, name: string, content: string): string {
-  const dirPath = path.join(projectRoot, ZEPHER_DIR, SKILLS_DIR);
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-  
-  const targetPath = path.join(dirPath, name);
-  if (!fs.existsSync(targetPath)) {
-    fs.mkdirSync(targetPath, { recursive: true });
-  }
-  
-  const mdPath = path.join(targetPath, 'SKILL.md');
-  fs.writeFileSync(mdPath, content);
-  
-  return mdPath;
-}
 
 export interface ParsedSkillMetadata {
   name?: string;
@@ -106,6 +90,7 @@ export async function installSkillFromSource(
   // Parse skill metadata from frontmatter
   const meta = parseSkillMetadata(content);
   const finalName = options.name || meta.name || derivedName || 'unnamed-skill';
+  if (!isSafeName(finalName)) throw new Error(`"${finalName}" cannot be used as a skill name. Choose one with --name.`);
   const version = meta.version;
 
   const targetDir = path.join(baseDir, finalName);
@@ -150,6 +135,7 @@ export function listAllSkills(projectRoot: string): { global: SkillMeta[]; local
 }
 
 export function removeSkill(name: string, options: { global?: boolean; projectRoot?: string } = {}): boolean {
+  if (!isSafeName(name)) return false;
   const isGlobal = Boolean(options.global);
   const baseDir = isGlobal
     ? path.join(GLOBAL_ZEPHER_DIR, SKILLS_DIR)
@@ -171,40 +157,7 @@ export function removeSkill(name: string, options: { global?: boolean; projectRo
   return false;
 }
 
-export function getFrontendSkillContent(): string {
-  return `---
-name: frontend
-description: Generates production-grade frontend features without AI slop
----
-
-# Frontend Skill
-
-This skill helps AI agents write high-quality frontend code.
-
-## Procedure
-1. Define Requirements
-2. Map User Roles
-3. Design Information Architecture
-4. Create Screen Inventory
-5. Interaction Model
-6. Visual Direction
-7. Prototype
-8. Implementation
-
-## Anti-patterns
-- generic gradients
-- random cards
-- meaningless glassmorphism
-- AI-slop aesthetics
-
-## Output
-Clean, hierarchical, task-oriented screens with consistent typography.
-`;
-}
-
 // --- Multi-Agent Skill Harvester & Linker ---
-
-import os from 'os';
 
 export interface HarvestResult {
   discovered: Array<{ name: string; sourcePath: string; agent: string }>;
@@ -306,8 +259,16 @@ export interface LinkResult {
   errors: string[];
 }
 
+/** True when both folders hold the same files with the same content. */
+function sameFiles(a: string, b: string): boolean {
+  const list = (dir: string): string[] => fs.readdirSync(dir, { recursive: true }).map(String).filter(f => !fs.statSync(path.join(dir, f)).isDirectory()).sort();
+  const files = list(a);
+  const others = list(b);
+  return files.length === others.length && files.every((f, i) => f === others[i] && fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
+}
+
 export function linkAgentSkills(
-  options: { global?: boolean; copy?: boolean } = {}
+  options: { copy?: boolean; overwrite?: boolean } = {}
 ): LinkResult {
   const sourceDir = path.join(GLOBAL_ZEPHER_DIR, SKILLS_DIR);
   if (!fs.existsSync(sourceDir)) {
@@ -351,23 +312,18 @@ export function linkAgentSkills(
       const destSkillPath = path.join(agent.dir, skillName);
 
       try {
-        if (fs.existsSync(destSkillPath)) {
-          const lstat = fs.lstatSync(destSkillPath);
-          if (lstat.isSymbolicLink()) {
-            const target = fs.readlinkSync(destSkillPath);
-            if (target === srcSkillPath) {
-              result.targets.push({ agent: agent.name, path: destSkillPath, status: 'already-linked' });
-              continue;
-            }
-            fs.unlinkSync(destSkillPath);
-          } else if (options.copy) {
-            fs.cpSync(srcSkillPath, destSkillPath, { recursive: true });
-            result.targets.push({ agent: agent.name, path: destSkillPath, status: 'copied' });
-            result.linkedCount++;
+        const there = fs.lstatSync(destSkillPath, { throwIfNoEntry: false });
+        if (there) {
+          if (fs.existsSync(destSkillPath) && fs.realpathSync(destSkillPath) === fs.realpathSync(srcSkillPath)) {
+            result.targets.push({ agent: agent.name, path: destSkillPath, status: 'already-linked' });
             continue;
-          } else {
-            fs.rmSync(destSkillPath, { recursive: true, force: true });
           }
+          // Someone's own version may be the newer one, so it only goes when nothing is lost or they asked for it.
+          if (fs.existsSync(destSkillPath) && !options.overwrite && !sameFiles(srcSkillPath, destSkillPath)) {
+            result.errors.push(`${destSkillPath} differs from the copy in Zepher, so it was left alone. Use --overwrite to replace it.`);
+            continue;
+          }
+          fs.rmSync(destSkillPath, { recursive: true, force: true });
         }
 
         if (options.copy) {
@@ -431,7 +387,7 @@ export async function updateSkill(
   const skillDir = path.join(baseDir, name);
   const skillMdPath = path.join(skillDir, 'SKILL.md');
 
-  if (!fs.existsSync(skillDir) && !entry) {
+  if (!isSafeName(name) || (!fs.existsSync(skillDir) && !entry)) {
     return {
       skillName: name,
       updated: false,
@@ -574,7 +530,7 @@ export function pinSkill(
   const localSkillsDir = path.join(projectRoot, ZEPHER_DIR, SKILLS_DIR);
   const localSkillDir = path.join(localSkillsDir, name);
 
-  if (!fs.existsSync(globalSkillDir)) {
+  if (!isSafeName(name) || !fs.existsSync(globalSkillDir)) {
     return {
       skillName: name,
       success: false,
@@ -630,7 +586,7 @@ export function unpinSkill(
   const projectRoot = options.projectRoot || process.cwd();
   const localSkillDir = path.join(projectRoot, ZEPHER_DIR, SKILLS_DIR, name);
 
-  if (!fs.existsSync(localSkillDir)) {
+  if (!isSafeName(name) || !fs.existsSync(localSkillDir)) {
     return {
       skillName: name,
       success: false,

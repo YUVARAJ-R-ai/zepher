@@ -77,4 +77,33 @@ describe('Tasks Suite', () => {
     expect(all).toContain(`blocked:${t2}`);
     expect(all).toContain(`completed:${t3}`);
   });
+
+  it('never lets two tasks share a file, also when the first one is done', () => {
+    const a = createTask(tmpDir, 'Refactor the payment service to use queues');
+    const b = createTask(tmpDir, 'Refactor the payment service tests');
+    completeTask(tmpDir, a);
+    const c = createTask(tmpDir, 'Refactor the payment service again');
+    expect(new Set([a, b, c]).size).toBe(3);
+    expect(getTask(tmpDir, a)?.status).toBe('completed');
+  });
+
+  it('an id that is a path reaches nothing', () => {
+    createTask(tmpDir, 'x');
+    const readme = path.join(tmpDir, 'README.md');
+    fs.writeFileSync(readme, 'keep');
+    for (const id of ['../../../README', '../../../README.md', '..\\..\\..\\README', '..', '']) {
+      expect(completeTask(tmpDir, id)).toBe(false);
+      expect(blockTask(tmpDir, id)).toBe(false);
+      expect(getTask(tmpDir, id)).toBeNull();
+    }
+    expect(fs.readFileSync(readme, 'utf-8')).toBe('keep');
+  });
+
+  it('refuses to save a key', () => {
+    const key = 'ghp_' + 'aB3d'.repeat(9);
+    expect(() => createTask(tmpDir, 'x', { objective: key })).toThrow('nothing was saved');
+    const id = createTask(tmpDir, 'y');
+    expect(() => blockTask(tmpDir, id, key)).toThrow('nothing was saved');
+    expect(getTask(tmpDir, id)?.status).toBe('active');
+  });
 });

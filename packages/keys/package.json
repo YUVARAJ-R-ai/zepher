@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@zepher/core": "workspace:*",
-    "@zepher/memory": "workspace:*",
     "age-encryption": "^0.4.0"
   },
   "devDependencies": {

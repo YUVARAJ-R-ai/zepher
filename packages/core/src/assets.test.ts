@@ -138,6 +138,40 @@ describe('restoreLocalAsset cloud download', () => {
   });
 });
 
+describe('asset safety', () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'zepher-asafe-'));
+    fs.writeFileSync(path.join(root, 'm.bin'), 'v1');
+    trackAsset(root, 'm.bin');
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('a changed file never replaces the good copy', () => {
+    expect(stashLocalAsset(root, 'm.bin').success).toBe(true);
+    fs.writeFileSync(path.join(root, 'm.bin'), 'v2');
+    expect(stashLocalAsset(root, 'm.bin').success).toBe(false);
+    expect(restoreLocalAsset(root, 'm.bin').success).toBe(true);
+    expect(fs.readFileSync(path.join(root, 'm.bin'), 'utf-8')).toBe('v1');
+    expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf-8')).toContain('.zepher/assets/blobs/');
+  });
+
+  it('stops at a damaged list instead of starting a new one', () => {
+    const file = path.join(root, '.zepher', 'assets.lock.yaml');
+    const damaged = fs.readFileSync(file, 'utf-8') + '<<<<<<< HEAD\n';
+    fs.writeFileSync(file, damaged);
+    expect(() => trackAsset(root, 'm.bin')).toThrow('damaged');
+    expect(fs.readFileSync(file, 'utf-8')).toBe(damaged);
+  });
+
+  it.each(['../stolen', '.zepher/assets/blobs/../../../stolen', '.git/hooks/pre-commit', '.zepher/assets/blobs/..'])('will not stash to %s', (location) => {
+    const lock = loadAssetsLockfile(root);
+    lock.assets['m.bin'].location = location;
+    saveAssetsLockfile(root, lock);
+    expect(stashLocalAsset(root, 'm.bin').message).toContain('unsafe location');
+  });
+});
+
 describe('getAssetStatuses', () => {
   it('reports blob presence', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'zepher-astatus-'));

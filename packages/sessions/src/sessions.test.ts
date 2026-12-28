@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -51,5 +51,18 @@ describe('Sessions: createHandoff', () => {
     expect(content).toContain('Add refresh token endpoint');
     expect(content).toContain('task-001');
     expect(content).toContain('Implement authentication');
+  });
+
+  it('keeps both handoffs of one minute, newest last, and refuses a key', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T10:00:00Z') });
+    try {
+      const names = [createHandoff(tmpDir, { notes: 'first' }), createHandoff(tmpDir, { notes: 'second' })];
+      expect(new Set(names).size).toBe(2);
+      expect([...names].sort()).toEqual(names);
+      expect(() => createHandoff(tmpDir, { notes: 'ghp_' + 'aB3d'.repeat(9) })).toThrow('nothing was saved');
+      expect(fs.readdirSync(path.join(tmpDir, ZEPHER_DIR, HANDOFFS_DIR))).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

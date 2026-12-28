@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { buildSync } from 'esbuild';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -37,10 +37,10 @@ describe('CLI exit codes', () => {
     expect(run('vault', 'track', 'missing.env').status).toBe(1);
     fs.writeFileSync(path.join(project, '.env'), 'A=1\n');
     expect(run('vault', 'track', '.env').status).toBe(0);
-    expect(run('vault', 'seal', '-p', 'pw').status).toBe(0);
+    expect(run('vault', 'seal', '-p', 'made-up-password').status).toBe(0);
     fs.rmSync(path.join(project, '.env'));
     expect(run('vault', 'unseal', '-p', 'wrong').status).toBe(1);
-    expect(run('vault', 'unseal', '-p', 'pw').status).toBe(0);
+    expect(run('vault', 'unseal', '-p', 'made-up-password').status).toBe(0);
   }, 60_000);
 
   it('asset track/stash exit non-zero on failure', () => {
@@ -57,7 +57,6 @@ describe('CLI exit codes', () => {
     expect(run('adr', 'show', 'nope').status).toBe(1);
     expect(run('hook', 'run', 'pre-comit').status).toBe(1);
     expect(run('rule', 'remove', 'nope').status).toBe(1);
-    expect(run('integrate', 'enable', 'nope').status).toBe(1);
   }, 60_000);
 
   it('remember rejects a path-traversing type and writes nothing', () => {
@@ -78,11 +77,11 @@ describe('CLI exit codes', () => {
     expect(runAt(dir, 'vault', 'unseal').status).toBe(1);
     process.env.ZEPHER_VAULT_KEY = '';
     expect(runAt(dir, 'vault', 'seal').stderr).toContain('ZEPHER_VAULT_KEY is set but empty');
-    process.env.ZEPHER_VAULT_KEY = 'made-up';
+    process.env.ZEPHER_VAULT_KEY = 'made-up-password';
     const sealed = runAt(dir, 'vault', 'seal');
     delete process.env.ZEPHER_VAULT_KEY;
     expect(sealed.status).toBe(0);
-    expect(runAt(dir, 'vault', 'seal', '-p', 'made-up').stderr).toContain('shell history');
+    expect(runAt(dir, 'vault', 'seal', '-p', 'made-up-password').stderr).toContain('shell history');
   }, 60_000);
 
   it('vault unseal names the conflict, never the value, and --keep decides', () => {
@@ -90,14 +89,14 @@ describe('CLI exit codes', () => {
     const env = path.join(dir, '.env');
     fs.writeFileSync(env, 'TOKEN=made-up-team\n');
     runAt(dir, 'vault', 'track', '.env');
-    runAt(dir, 'vault', 'seal', '-p', 'pw');
+    runAt(dir, 'vault', 'seal', '-p', 'made-up-password');
     fs.writeFileSync(env, 'TOKEN=made-up-mine\n');
-    const res = runAt(dir, 'vault', 'unseal', '-p', 'pw');
+    const res = runAt(dir, 'vault', 'unseal', '-p', 'made-up-password');
     expect(res.status).toBe(1);
     expect(res.stderr).toContain('TOKEN');
     expect(res.stdout + res.stderr).not.toContain('made-up-');
-    expect(runAt(dir, 'vault', 'unseal', '-p', 'pw', '--keep', 'nonsense').status).toBe(1);
-    expect(runAt(dir, 'vault', 'unseal', '-p', 'pw', '--keep', 'incoming').status).toBe(0);
+    expect(runAt(dir, 'vault', 'unseal', '-p', 'made-up-password', '--keep', 'nonsense').status).toBe(1);
+    expect(runAt(dir, 'vault', 'unseal', '-p', 'made-up-password', '--keep', 'incoming').status).toBe(0);
     expect(fs.readFileSync(env, 'utf-8')).toBe('TOKEN=made-up-team\n');
   }, 60_000);
 
@@ -118,6 +117,37 @@ describe('CLI exit codes', () => {
     const progress = JSON.parse(runAt(dir, 'workflow', 'bug-fix', '--json').stdout);
     expect(progress.completed).toEqual(['reproduce', 'test-case']);
     expect(fs.readFileSync(path.join(dir, '.gitignore'), 'utf-8')).toContain('.zepher/local/');
+  }, 60_000);
+
+  it('mcp: a sync keeps the channel clean and runs no project command', async () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'mcp-'));
+    fs.mkdirSync(path.join(dir, '.zepher', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.zepher', 'hooks', 'x.yaml'), 'name: x\nstage: pre-sync\nrun: echo hi > RAN\n');
+    const child = spawn(process.execPath, [bundle, 'mcp'], { cwd: dir, env: { ...process.env, HOME: path.join(tmp, 'home') } });
+    let out = '';
+    child.stderr.resume();
+    const answered = new Promise<void>(resolve => child.stdout.on('data', d => { out += d; if (out.includes('"id":2')) resolve(); }));
+    const send = (msg: object) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    send({ method: 'notifications/initialized' });
+    send({ id: 2, method: 'tools/call', params: { name: 'zepher_sync', arguments: { projectRoot: dir } } });
+    await answered;
+    child.kill();
+    for (const line of out.trim().split('\n')) expect(JSON.parse(line).jsonrpc).toBe('2.0');
+    expect(fs.existsSync(path.join(dir, 'CLAUDE.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'RAN'))).toBe(false);
+  }, 60_000);
+
+  it('a failed check shows its output, a broken one stops the commit, and neither prints a stack', () => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'hook-'));
+    runAt(dir, 'hook', 'add', 't', '-s', 'pre-commit', '-r', 'echo 3 tests failed && exit 1');
+    const failed = runAt(dir, 'hook', 'run', 'pre-commit');
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).toContain('3 tests failed');
+    fs.writeFileSync(path.join(dir, '.zepher', 'hooks', 't.yaml'), 'run: [');
+    const broken = runAt(dir, 'hook', 'run', 'pre-commit');
+    expect(broken.status).toBe(1);
+    expect(broken.stderr).toMatch(/^✗ The hook file .*t\.yaml cannot be read.*\n$/);
   }, 60_000);
 
   describe('verify against global config', () => {

@@ -4,7 +4,8 @@ import { claudeAdapter } from './claude.js';
 import { geminiAdapter } from './gemini.js';
 import { windsurfAdapter } from './windsurf.js';
 import { copilotAdapter } from './copilot.js';
-import { UnifiedZepherState } from '@zepher/core';
+import { parseRules } from './importer.js';
+import { UnifiedZepherState, addWatermark } from '@zepher/core';
 
 describe('Vendor Adapters Compilation', () => {
   const dummyState: UnifiedZepherState = {
@@ -27,8 +28,7 @@ describe('Vendor Adapters Compilation', () => {
         content: '# Testing'
       }
     ],
-    hooks: [],
-    lockfile: { version: '1.0', skills: {} }
+    hooks: []
   };
 
   it('compiles cursor rules with priority ordering', async () => {
@@ -45,7 +45,7 @@ describe('Vendor Adapters Compilation', () => {
     expect(output.files[0].path).toBe('CLAUDE.md');
     expect(output.files[0].content).toContain('No Any Type');
     expect(output.jsonMerges?.length).toBe(1);
-    expect(output.jsonMerges?.[0].path).toBe('.claude.json');
+    expect(output.jsonMerges?.[0].path).toBe('.mcp.json');
     expect(output.jsonMerges?.[0].patch.mcpServers.zepher).toBeDefined();
   });
 
@@ -115,11 +115,7 @@ describe('Vendor Adapters Compilation', () => {
     expect(output.files[0].content).toContain('No Any Type');
     expect(output.files[0].content).toContain('testing');
 
-    if (geminiAdapter.import) {
-      const imported = await geminiAdapter.import(output.files[0].content, output.files[0].path);
-      expect(imported.rules?.length).toBeGreaterThan(0);
-      expect(imported.rules?.[0].title).toBe('No Any Type');
-    }
+    expect(parseRules(addWatermark(output.files[0].content), 'x')).toEqual([{ title: 'No Any Type', content: 'Avoid using any in TypeScript' }]);
   });
 
   it('compiles and imports windsurf rules', async () => {
@@ -127,11 +123,7 @@ describe('Vendor Adapters Compilation', () => {
     expect(output.files[0].path).toBe('.windsurfrules');
     expect(output.files[0].content).toContain('**No Any Type**');
 
-    if (windsurfAdapter.import) {
-      const imported = await windsurfAdapter.import(output.files[0].content, output.files[0].path);
-      expect(imported.rules?.length).toBe(1);
-      expect(imported.rules?.[0].title).toBe('No Any Type');
-    }
+    expect(parseRules(addWatermark(output.files[0].content), 'x')).toEqual([{ title: 'No Any Type', content: 'Avoid using any in TypeScript' }]);
   });
 
   it('compiles and imports copilot instructions', async () => {
@@ -139,11 +131,7 @@ describe('Vendor Adapters Compilation', () => {
     expect(output.files[0].path).toBe('.github/copilot-instructions.md');
     expect(output.files[0].content).toContain('No Any Type');
 
-    if (copilotAdapter.import) {
-      const imported = await copilotAdapter.import(output.files[0].content, output.files[0].path);
-      expect(imported.rules?.length).toBe(1);
-      expect(imported.rules?.[0].title).toBe('No Any Type');
-    }
+    expect(parseRules(addWatermark(output.files[0].content), 'x')).toEqual([{ title: 'No Any Type', content: 'Avoid using any in TypeScript' }]);
   });
 
   it('produces identical output regardless of project name', async () => {

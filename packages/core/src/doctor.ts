@@ -13,7 +13,4 @@ export function runDoctor(projectRoot: string) {
   console.log(fs.existsSync(path.join(projectRoot, '.git')) ? '✓ Git repository' : '✗ Not a Git repository');
   
   console.log(fs.existsSync(path.join(projectRoot, 'AGENTS.md')) ? '✓ AGENTS.md' : '✗ AGENTS.md missing');
-  
-  console.log('~ codebase-memory-mcp (optional)');
-  console.log('~ Graphify (optional)');
 }

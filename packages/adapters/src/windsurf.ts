@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AgentAdapter, UnifiedZepherState, AdapterOutput } from '@zepher/core';
-import { formatHooksPrompt, formatVaultPrompt } from './common.js';
+import { formatHooksPrompt } from './common.js';
 
 export const windsurfAdapter: AgentAdapter = {
   id: 'windsurf',
@@ -11,7 +11,7 @@ export const windsurfAdapter: AgentAdapter = {
     return fs.existsSync(path.join(projectRoot, '.windsurfrules')) ||
       fs.existsSync(path.join(projectRoot, '.codeium'));
   },
-  compile(state: UnifiedZepherState, projectRoot: string): AdapterOutput {
+  compile(state: UnifiedZepherState): AdapterOutput {
     let content = `# Windsurf AI Rules\n\n`;
 
     if (state.rules.length > 0) {
@@ -25,11 +25,6 @@ export const windsurfAdapter: AgentAdapter = {
     const hooksSection = formatHooksPrompt(state.hooks);
     if (hooksSection) {
       content += hooksSection + '\n';
-    }
-
-    const vaultSection = formatVaultPrompt(projectRoot);
-    if (vaultSection) {
-      content += vaultSection + '\n';
     }
 
     if (state.skills.length > 0) {
@@ -53,38 +48,5 @@ export const windsurfAdapter: AgentAdapter = {
         }
       ]
     };
-  },
-  import(content: string, filePath: string): Partial<UnifiedZepherState> {
-    const rules = [];
-    const lines = content.split('\n');
-    let inInstructionsSection = false;
-
-    for (const line of lines) {
-      if (line.startsWith('## Project Instructions')) {
-        inInstructionsSection = true;
-        continue;
-      } else if (line.startsWith('## ')) {
-        inInstructionsSection = false;
-        continue;
-      }
-
-      if (inInstructionsSection) {
-        const match = line.match(/^-\s+\*\*([^*]+)\*\*:\s*(.+)$/);
-        if (match) {
-          const title = match[1].trim();
-          const ruleContent = match[2].trim();
-          rules.push({
-            id: title.toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
-            title,
-            content: ruleContent,
-            scope: 'local' as const,
-            priority: 50
-          });
-        }
-      }
-    }
-
-    return { rules };
   }
 };
-

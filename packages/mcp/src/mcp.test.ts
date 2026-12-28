@@ -100,7 +100,7 @@ describe('MCP v2 Tools Support', () => {
     it('reports vault state without leaking secret values', async () => {
       fs.writeFileSync(path.join(tmpDir, '.env'), 'API_KEY=super-secret-value-123\n');
       expect(trackVaultFile(tmpDir, '.env', 'secret', false).success).toBe(true);
-      sealVault(tmpDir, 'test-pass');
+      sealVault(tmpDir, 'made-up-password');
 
       const text = await call('zepher_vault_status');
       const items = JSON.parse(text);

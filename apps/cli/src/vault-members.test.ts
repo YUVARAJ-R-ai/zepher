@@ -20,7 +20,7 @@ const team = async (...names: string[]) => {
   const env = path.join(project, '.env');
   fs.writeFileSync(env, 'TOKEN=made-up-1\n');
   await as(people[0])(['vault', 'track', '.env']);
-  expect((await as(people[0])(['vault', 'seal'], { ZEPHER_VAULT_KEY: 'old-shared' })).status).toBe(0);
+  expect((await as(people[0])(['vault', 'seal'], { ZEPHER_VAULT_KEY: 'old-shared-password' })).status).toBe(0);
   const canOpen = async (u: User) => {
     fs.rmSync(env, { force: true });
     return (await as(u)(['vault', 'unseal'])).status === 0 && fs.existsSync(env);
@@ -33,7 +33,7 @@ describe.concurrent('vault members', () => {
     const t = await team('ann', 'bob', 'eve');
     const [ann, bob, eve] = t.people;
     expect(t.ids[0]).toMatch(/^age1/);
-    expect((await t.run[0](['vault', 'member', 'add', 'bob', t.ids[1], '--me', 'ann'], { ZEPHER_VAULT_KEY: 'old-shared' })).status).toBe(0);
+    expect((await t.run[0](['vault', 'member', 'add', 'bob', t.ids[1], '--me', 'ann'], { ZEPHER_VAULT_KEY: 'old-shared-password' })).status).toBe(0);
     expect(await t.canOpen(eve)).toBe(false);
     expect((await t.run[1](['vault', 'member', 'add', 'eve', t.ids[2]])).status).toBe(0);
     for (const u of [ann, bob, eve]) expect(await t.canOpen(u)).toBe(true);
@@ -57,7 +57,7 @@ describe.concurrent('vault members', () => {
 
   it('refuses mistakes and leaves the vault as it was', async () => {
     const t = await team('ann', 'bob');
-    const pw = { ZEPHER_VAULT_KEY: 'old-shared' };
+    const pw = { ZEPHER_VAULT_KEY: 'old-shared-password' };
     expect((await t.run[0](['vault', 'member', 'add', 'bob', t.ids[1]], { ZEPHER_VAULT_KEY: 'wrong' })).status).toBe(1);
     expect(fs.existsSync(t.access)).toBe(false);
     const secret = await t.run[0](['vault', 'member', 'add', 'bob', 'AGE-SECRET-KEY-1MADEUP'], pw);
@@ -76,7 +76,7 @@ describe.concurrent('vault members', () => {
 
   it('finishes a removal that was cut off', async () => {
     const t = await team('ann', 'bob', 'eve');
-    await t.run[0](['vault', 'member', 'add', 'bob', t.ids[1]], { ZEPHER_VAULT_KEY: 'old-shared' });
+    await t.run[0](['vault', 'member', 'add', 'bob', t.ids[1]], { ZEPHER_VAULT_KEY: 'old-shared-password' });
     await t.run[0](['vault', 'member', 'add', 'eve', t.ids[2]]);
     const vault = path.join(t.project, '.zepher');
     const before = path.join(t.people[0].base, 'before');

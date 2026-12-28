@@ -56,4 +56,9 @@ describe('Decisions / ADR Suite', () => {
     const result = getDecision(tmpDir, 'ADR-9999');
     expect(result).toBeNull();
   });
+
+  it('refuses to save a key', () => {
+    expect(() => createDecision(tmpDir, 'x', { context: 'ghp_' + 'aB3d'.repeat(9) })).toThrow('nothing was saved');
+    expect(listDecisions(tmpDir)).toEqual([]);
+  });
 });

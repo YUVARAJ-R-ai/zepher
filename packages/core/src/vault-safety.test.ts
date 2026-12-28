@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import {
   trackVaultFile, sealVault, unsealVault, resealVault, encryptPayload,
-  loadVaultLockfile, saveVaultLockfile, getVaultItemStatuses, OLD_DEFAULT_PASSPHRASE
+  loadVaultConfig, saveVaultConfig, loadVaultLockfile, saveVaultLockfile, getVaultItemStatuses, OLD_DEFAULT_PASSPHRASE
 } from './vault.js';
 import { reconcileEnvFiles } from './env-file.js';
 
@@ -214,9 +214,64 @@ describe('vault safety', () => {
     lock.files['.env'].sealedAt = '2030-01-01T00:00:00.000Z'; // a teammate's seal arrived through git
     saveVaultLockfile(root, lock);
     expect(getVaultItemStatuses(root)[0].state).toBe('dirty');
+    put('.env', 'A=2\n');
     expect(sealVault(root, PW)).toMatchObject({ sealedCount: 0 });
     unsealVault(root, PW, () => 'local');
     expect(sealVault(root, PW).sealedCount).toBe(1);
+  });
+
+  it('will not seal files outside the project, by path or by link', () => {
+    fs.writeFileSync(path.join(base, 'private.txt'), 'made-up private text');
+    put('ok.env', 'A=1\n');
+    trackVaultFile(root, 'ok.env');
+    expect(trackVaultFile(root, '../private.txt').success).toBe(false);
+    if (posix) fs.symlinkSync(path.join(base, 'private.txt'), p('innocent.txt'));
+    const config = loadVaultConfig(root);
+    config.items.push({ path: '../private.txt', type: 'secret' });
+    if (posix) config.items.push({ path: 'innocent.txt', type: 'secret' });
+    saveVaultConfig(root, config);
+    const res = sealVault(root, PW);
+    expect(res.sealedCount).toBe(1);
+    expect(res.errors).toHaveLength(posix ? 2 : 1);
+    expect(fs.readdirSync(p('.zepher/vault'))).toHaveLength(1);
+  });
+
+  it('a fresh copy of the project cannot seal an old file over the shared one', () => {
+    put('.env', 'A=team\n');
+    trackVaultFile(root, '.env');
+    sealVault(root, PW);
+    fs.rmSync(p('.zepher/local'), { recursive: true }); // Never shared, so a fresh clone has none.
+    expect(sealVault(root, PW)).toMatchObject({ sealedCount: 1, errors: [] }); // Same content: nothing to lose.
+    fs.rmSync(p('.zepher/local'), { recursive: true });
+    put('.env', 'A=mine\n');
+    const res = sealVault(root, PW);
+    expect(res.sealedCount).toBe(0);
+    expect(res.errors.join()).toContain('vault unseal');
+    unsealVault(root, PW, () => 'local');
+    expect(sealVault(root, PW).sealedCount).toBe(1);
+  });
+
+  it('sealing never changes the password by accident, and a new one must be long', () => {
+    put('.env', 'A=1\n');
+    trackVaultFile(root, '.env');
+    expect(sealVault(root, 'short').errors.join()).toContain('at least 12');
+    expect(sealVault(root, PW).sealedCount).toBe(1);
+    expect(sealVault(root, 'another-long-password')).toMatchObject({ sealedCount: 0 });
+    expect(resealVault(root, [PW], 'short')).toMatchObject({ resealedCount: 0 });
+    expect(unsealVault(root, PW).errors).toEqual([]);
+  });
+
+  it('a vault that already has a short password keeps working', () => {
+    legacyVault({ '.env': 'A=1\n' }, 'short');
+    expect(sealVault(root, 'short')).toEqual({ sealedCount: 1, errors: [] });
+  });
+
+  it('sealing repairs a missing locked copy', () => {
+    put('.env', 'A=1\n');
+    trackVaultFile(root, '.env');
+    sealVault(root, PW);
+    fs.rmSync(p('.zepher/vault'), { recursive: true });
+    expect(sealVault(root, PW)).toEqual({ sealedCount: 1, errors: [] });
   });
 
   it('leaves a project without a vault untouched', () => {

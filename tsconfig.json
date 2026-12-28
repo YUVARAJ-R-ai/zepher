@@ -14,7 +14,6 @@
     "baseUrl": ".",
     "paths": {
       "@zepher/core/dist/*": ["packages/core/dist/*"],
-      "@zepher/memory/dist/*": ["packages/memory/dist/*"],
       "@zepher/*": ["packages/*/src"]
     }
   },
@@ -28,7 +27,6 @@
     { "path": "packages/sessions" },
     { "path": "packages/workflows" },
     { "path": "packages/skills" },
-    { "path": "packages/integrations" },
     { "path": "packages/keys" },
     { "path": "packages/mcp" },
     { "path": "apps/cli" }

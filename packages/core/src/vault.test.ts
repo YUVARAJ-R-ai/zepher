@@ -4,7 +4,6 @@ import path from 'path';
 import os from 'os';
 import { 
   encryptPayload, decryptPayload, 
-  generateSafeEnvSchema,
   trackVaultFile, sealVault, unsealVault, checkVaultDirtyStatus,
   getVaultItemStatuses, loadVaultConfig, saveVaultConfig
 } from './vault.js';
@@ -45,26 +44,6 @@ describe('Zepher Team Vault & Asset Hub', () => {
     expect(merged).toContain('STRIPE_KEY=sk_test_12345');
     expect(merged).toContain('REDIS_URL=redis://localhost:6379');
     expect(conflicts.length).toBe(0);
-  });
-
-  it('generates safe masked environment variable schemas for AI agents', () => {
-    const envContent = `
-PORT=8080
-DATABASE_URL=postgres://user:pass@localhost/mydb
-API_KEY=sk_live_supersecret
-ENABLE_ANALYTICS=true
-`;
-    const schema = generateSafeEnvSchema(envContent);
-
-    // Verifies schema contains keys and inferred types
-    expect(schema).toContain('`PORT`: `number`');
-    expect(schema).toContain('`DATABASE_URL`: `string (URL/Host)`');
-    expect(schema).toContain('`API_KEY`: `string (Sensitive Secret)`');
-    expect(schema).toContain('`ENABLE_ANALYTICS`: `boolean`');
-
-    // Crucial: Verifies actual raw secret values are NEVER in the schema!
-    expect(schema).not.toContain('sk_live_supersecret');
-    expect(schema).not.toContain('postgres://user:pass@localhost/mydb');
   });
 
   it('tracks, seals, and unseals vault files with dirty tracking', () => {
@@ -146,13 +125,13 @@ ENABLE_ANALYTICS=true
     expect(gitignoreContent).not.toContain('nested\\config\\secrets.json');
 
     // Seal and unseal
-    const sealRes = sealVault(tmpDir, 'test-pass');
+    const sealRes = sealVault(tmpDir, 'made-up-password');
     expect(sealRes.sealedCount).toBe(1);
 
     fs.unlinkSync(nestedSecret);
     expect(fs.existsSync(nestedSecret)).toBe(false);
 
-    const unsealRes = unsealVault(tmpDir, 'test-pass');
+    const unsealRes = unsealVault(tmpDir, 'made-up-password');
     expect(unsealRes.unsealedCount).toBe(1);
     expect(fs.existsSync(nestedSecret)).toBe(true);
 
@@ -203,7 +182,7 @@ describe('getVaultItemStatuses', () => {
       fs.writeFileSync(path.join(root, f), f);
       trackVaultFile(root, f);
     }
-    sealVault(root, 'pw');
+    sealVault(root, 'made-up-password');
     fs.writeFileSync(path.join(root, 'dirty.env'), 'changed');
     fs.rmSync(path.join(root, 'sealed.env'));
     fs.mkdirSync(path.join(root, 'dir'));
@@ -228,7 +207,7 @@ describe('getVaultItemStatuses', () => {
   it('reports unsealed when plaintext and the envelope are both gone', () => {
     fs.writeFileSync(path.join(root, 'gone.env'), 'x');
     trackVaultFile(root, 'gone.env');
-    sealVault(root, 'pw');
+    sealVault(root, 'made-up-password');
     fs.rmSync(path.join(root, 'gone.env'));
     expect(getVaultItemStatuses(root)[0].state).toBe('sealed');
     fs.rmSync(path.join(root, '.zepher', 'vault'), { recursive: true, force: true });

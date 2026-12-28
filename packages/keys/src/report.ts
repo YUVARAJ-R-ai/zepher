@@ -83,7 +83,7 @@ export interface KeyStatus {
 /** Counts entries in .env files that look like real keys. The values never leave this function. */
 async function plainKeysIn(folder: string): Promise<{ file: string; count: number }[]> {
   const { parseEnvEntries } = await import('@zepher/core/dist/env-file.js');
-  const { containsSecret } = await import('@zepher/memory/dist/secrets.js');
+  const { containsSecret } = await import('@zepher/core/dist/secrets.js');
   const files = fs.readdirSync(folder).filter(f => /^\.env(\..+)?$/.test(f) && !/\.(example|sample|template|dist)$/.test(f));
   return files.flatMap(f => {
     const file = path.join(folder, f);
