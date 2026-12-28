@@ -7,3 +7,4 @@ export { readEnvValues } from './env-values.js';
 export { findProject } from './project.js';
 export { runWithValues, shellExitCode, RunResult } from './run.js';
 export { keysDir } from './store.js';
+export { publicKey, listMembers, addMember, removeMember, openVaultPassword, Member } from './vault-members.js';

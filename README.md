@@ -374,6 +374,7 @@ All standalone developer commands are invoked via the `zepher` CLI executable. C
 | `zepher vault seal` | `[-p, --passphrase <key>]` | Encrypt all tracked files into AES-256-GCM encrypted envelopes in `.zepher/vault/*.enc`. Without `-p`: `ZEPHER_VAULT_KEY`, then a hidden prompt. |
 | `zepher vault unseal` | `[-p, --passphrase <key>]`<br>`[--keep local\|incoming]` | Decrypt vault files into the workspace. Lists keys that differ and lets you choose. |
 | `zepher vault reseal` | `[--old-default]`<br>`[-p, --passphrase <key>]` | Change the vault password, or re-lock an old vault that had none. |
+| `zepher vault member` | `add`, `remove`, `list` | Open the vault with one key per person instead of a shared password. See [docs/keys.md](docs/keys.md). |
 | `zepher vault status` | — | Inspect tracked files, seal state, and unsealed dirty modifications. |
 
 ### 🗝️ Key Manager

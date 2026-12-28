@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { Command } from 'commander';
 import chalk from 'chalk';
 import { 
@@ -5,7 +6,7 @@ import {
   addRule, listAllRules, removeRule,
   addHook, listAllHooks, removeHook, installGitHooks, uninstallGitHooks,
   runHooks, resolveUnifiedState, VALID_HOOK_STAGES,
-  trackVaultFile, sealVault, unsealVault, resealVault, getVaultItemStatuses, OLD_DEFAULT_PASSPHRASE,
+  trackVaultFile, sealVault, unsealVault, resealVault, getVaultItemStatuses, getVaultAccessPath, OLD_DEFAULT_PASSPHRASE,
   trackAsset, stashLocalAsset, restoreLocalAsset
 } from '@zepher/core';
 import { saveMemory, searchMemory } from '@zepher/memory';
@@ -29,7 +30,7 @@ const program = new Command();
 program
   .name('zepher')
   .description('Persistent context, memory & universal agent environment manager')
-  .version('0.3.1');
+  .version('0.4.0');
 
 // Init
 program
@@ -825,8 +826,26 @@ vaultCmd
     }
   });
 
-/** -p, then ZEPHER_VAULT_KEY, then a hidden prompt. An empty value stops here instead of moving on to the next. */
+/** Loaded only for vaults with personal keys. Errors are cleaned so they never quote file content. */
+async function withKeys<T>(work: (keys: typeof import('@zepher/keys')) => Promise<T>): Promise<T> {
+  let keys: typeof import('@zepher/keys');
+  try {
+    keys = await import('@zepher/keys');
+  } catch {
+    throw new Error('Keys unavailable: the key manager could not be loaded.');
+  }
+  return work(keys).catch(err => { throw keys.toKeyError(err); });
+}
+
+/**
+ * Your personal key when the vault has members. Otherwise -p, then ZEPHER_VAULT_KEY, then a hidden prompt.
+ * An empty value stops here instead of moving on to the next.
+ */
 async function vaultPassphrase(opts: { passphrase?: string }, confirm: boolean): Promise<string> {
+  if (fs.existsSync(getVaultAccessPath(process.cwd()))) {
+    if (opts.passphrase !== undefined) throw new Error('This vault uses personal keys, not a password. Leave out -p.');
+    return withKeys(keys => keys.openVaultPassword(process.cwd()));
+  }
   if (opts.passphrase !== undefined) {
     if (!opts.passphrase.trim()) throw new Error('The password given with -p is empty. Is the variable you used set?');
     console.error(chalk.yellow('Note: -p leaves the password in your shell history. Leave it out to type it hidden, or set ZEPHER_VAULT_KEY.'));
@@ -874,6 +893,7 @@ vaultCmd
   .option('--old-default', 'The vault was sealed by an old version without a password, or with an empty one')
   .option('-p, --passphrase <key>', 'New vault password (safer: leave out and type it, or set ZEPHER_VAULT_KEY)')
   .action(vaultAction(async (opts: { oldDefault?: boolean; passphrase?: string }) => {
+    if (fs.existsSync(getVaultAccessPath(process.cwd()))) throw new Error('This vault uses personal keys, so it has no password to change. See: zepher vault member --help');
     const old = opts.oldDefault ? [OLD_DEFAULT_PASSPHRASE, ''] : [await hiddenPrompt('Current vault password:', false, 'use --old-default if the old vault had no password')];
     const res = resealVault(process.cwd(), old, await vaultPassphrase(opts, true));
     if (res.resealedCount > 0) {
@@ -919,6 +939,39 @@ vaultCmd
     }
     reportVaultErrors(res.errors);
   }));
+
+const memberCmd = vaultCmd.command('member').description('Open the vault with a personal key each, instead of one shared password');
+
+memberCmd
+  .command('list')
+  .description('Show who can open this vault')
+  .action(vaultAction(() => withKeys(async keys => {
+    const members = keys.listMembers(process.cwd());
+    if (members.length === 0) console.log('This vault has no members. It uses a shared password.');
+    for (const m of members) console.log(`  • ${m.name}  ${m.publicKey}`);
+  })));
+
+memberCmd
+  .command('add <name> <publicKey>')
+  .description('Let someone open this vault. They get their public key with: zepher key id')
+  .option('--me <name>', 'Your own name in the list, used the first time', 'owner')
+  .action(async (name: string, publicKey: string, opts: { me: string }) => vaultAction(async () => {
+    const root = process.cwd();
+    // The first member switches the vault away from its shared password, so that one is needed once.
+    const current = fs.existsSync(getVaultAccessPath(root)) ? undefined : await vaultPassphrase({}, false);
+    const members = await withKeys(keys => keys.addMember(root, { name, publicKey }, { me: opts.me, currentPassword: current }));
+    console.log(chalk.bold.green(`✓ ${name} can open this vault now.`), `Members: ${members.map(m => m.name).join(', ')}`);
+    if (current !== undefined) console.log(chalk.yellow('The shared password no longer opens this version. Everyone needs a Zepher with "vault member".'));
+  })(undefined));
+
+memberCmd
+  .command('remove <name>')
+  .description('Lock someone out. Nobody else has to change anything')
+  .action(async (name: string) => vaultAction(async () => {
+    const members = await withKeys(keys => keys.removeMember(process.cwd(), name));
+    console.log(chalk.bold.green(`✓ ${name} cannot open new versions of this vault.`), `Members: ${members.map(m => m.name).join(', ')}`);
+    console.log(chalk.yellow(`${name} may still have old copies. Replace the keys inside the vault where you got them.`));
+  })(undefined));
 
 vaultCmd
   .command('status')

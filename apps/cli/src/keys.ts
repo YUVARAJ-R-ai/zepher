@@ -3,7 +3,7 @@ import path from 'path';
 import { parseArgs } from 'util';
 import {
   approveFolder, backup, checkName, detectAgent, EXIT_CODES, findProject, getStatus, KeyError, keysDir, KeyStatus, listKeys,
-  parseAgents, putKeys, readEnvValues, removeKey, repair, requirePerson, resolveValues, restore, runWithValues,
+  parseAgents, publicKey, putKeys, readEnvValues, removeKey, repair, requirePerson, resolveValues, restore, runWithValues,
   Scope, setAgents, setup, shellExitCode, toKeyError, uninstall
 } from '@zepher/keys';
 import { hiddenPrompt } from './prompt.js';
@@ -26,6 +26,7 @@ const HELP = `Usage: zepher key <command>
   import FILE --remove-original    Delete that .env after checking that every key in it is saved
   status                           Locked or not, plain keys found, old keys, vaults out of date
   watch                            Print a line whenever a key changes, until stopped
+  id                               Show your public key, to join a team vault. Safe to share
   backup FILE                      Save everything in one password-locked file
   restore FILE [--no-keyring]      Bring back what is missing or damaged
   repair                           Go back to the last good copy of a damaged file
@@ -326,6 +327,10 @@ async function keyCommand(args: string[]): Promise<{ out?: Output; code: number 
     case 'status': {
       const status = await getStatus(process.cwd());
       return ok({ data: status, text: statusText(status) });
+    }
+    case 'id': {
+      const id = await publicKey();
+      return ok({ data: { publicKey: id }, text: id });
     }
     case 'watch': return { code: await watch() };
     case 'backup': return ok(await makeBackup(file()));

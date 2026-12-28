@@ -46,6 +46,25 @@ Through MCP, agents can see names and status, and can ask for a command to be ru
 
 **What this does not do.** It stops accidents, not attacks. An agent or program running as you can pretend to be you, open the same keyring, or start a program that writes its keys to a file. Only allow agents you would trust with the key itself.
 
+## Team vaults: one key per person
+
+A team vault (`zepher vault`) can open with everyone's own key instead of one shared password. Then you can lock one person out without the others changing anything.
+
+```bash
+zepher key id                                      # each person sends you this; it is safe to share
+zepher vault member add bob age1... --me ann       # the first time, it asks for the old shared password
+zepher vault member remove bob
+zepher vault member list
+git add .zepher && git commit                      # share the change
+```
+
+- `seal` and `unseal` then need no password.
+- A separate computer or a build server is a member too: run `zepher key setup --no-keyring` there and add its `zepher key id`.
+- Agents on your own computer share your key. Use the agent rules above for them.
+- A removed person may still have old copies, so replace the keys in the vault where you got them.
+- Check changes to `.zepher/vault-access.json` in reviews: whoever is in that list can open the next version. Someone who can change your repository could also swap the vault.
+- Everyone needs Zepher 0.4.0 or newer. Keep a backup of your key: uninstalling the key manager also takes away your way into these vaults.
+
 ## Backup
 
 ```bash

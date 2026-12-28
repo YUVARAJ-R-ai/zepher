@@ -8,8 +8,8 @@ Language: TypeScript (ESM)
 Runtime: Node.js (>= 20.19.0)
 Architecture: Modular Monorepo (pnpm workspaces)
 Bundler: esbuild (standalone CLI distribution)
-Testing: Vitest (20 test suites, 197 tests)
-Package Distribution: npm (zepher-cli@0.3.1)
+Testing: Vitest (21 test suites, 200 tests)
+Package Distribution: npm (zepher-cli@0.4.0)
 Supported Agent Targets: Cursor (.cursorrules, .cursor/rules/*.mdc, .cursor/mcp.json), Claude Code (CLAUDE.md, .claude.json), Gemini/Antigravity (.gemini/rules/), Windsurf (.windsurfrules), GitHub Copilot (.github/copilot-instructions.md)
 
 ## Architecture Notes
@@ -48,26 +48,26 @@ Always use TypeScript for new packages
 - **ADR-0001: Use Nextjs App Router** (Proposed)
 
 ## Recent Work & Handoffs
-**Latest session handoff (2026-12-28T09-22):**
+**Latest session handoff (2026-12-28T09-37):**
 
-# Agent Handoff - 2026-12-28T09-22
+# Agent Handoff - 2026-12-28T09-37
 
 ## Objective
-Turn Zepher into the key manager for global and project keys, with a command-line interface for desktop panels
+Personal keys for team vaults, version 0.4.0
 
 ## Completed
-Vault fixes (no empty or public password, unique names, conflict choice, comments and 600 kept, safe paths, no shared fingerprints); packages/keys on age with the login keyring; zepher key and zepher run; three MCP key tools; docs/keys.md, docs/os-rise-integration.md and a fake zepher for panel tests; ADR-0003
+vault member add, remove and list; zepher key id; docs and ADR-0003 updated
 
 ## Current State
 - **Branch**: `feat/key-manager`
 - **Recent Commits**:
-- `33f0b12 (HEAD -> refs/heads/feat/key-manager) fix(vault): refuse weak passwords, stop key loss and add conflict choice`
+- `1fa3e56 (HEAD -> refs/heads/feat/key-manager) feat(keys): add key manager, zepher run and a desktop panel interface`
+- `33f0b12 fix(vault): refuse weak passwords, stop key loss and add conflict choice`
 - `38d7e8e (refs/remotes/origin/YUVARAJ-R-ai/feat-complete-board-tasks, refs/heads/YUVARAJ-R-ai/feat-complete-board-tasks) chore(context): correct stale counts, regenerate agent files and context for final fix wave`
-- `13dec47 fix: exit non-zero on not-found and invalid CLI input, warn on default vault key`
 
 ## Repository State
 - Branch: `feat/key-manager`
-- Uncommitted files: 42 modified/untracked file(s)
+- Uncommitted files: 16 modified/untracked file(s)
 
 ## Next Steps
 Consult active backlog or check project goals.

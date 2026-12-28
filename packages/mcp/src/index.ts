@@ -13,7 +13,7 @@ import { runSync } from '@zepher/adapters';
 import { listWorkflows, getWorkflowProgress } from '@zepher/workflows';
 import path from 'path';
 
-export const server = new Server({ name: 'zepher', version: '0.3.1' }, { capabilities: { tools: {} } });
+export const server = new Server({ name: 'zepher', version: '0.4.0' }, { capabilities: { tools: {} } });
 
 const TOOLS: Tool[] = [
   {

@@ -94,6 +94,10 @@ Sets who may use a key. Also accepts `all` and `none`. Answers `{ "version": 1, 
 
 Safe to repeat. Answers `{ "version": 1, "ok": true, "created": true, "holder": "linux-keyring" }`. It makes no backup here, so point to `zepher key backup <file>` in a terminal while `backup.madeAt` is `null`.
 
+### `zepher key id --json`
+
+The person's public key, to join a team vault. Safe to show and copy. Answers `{ "version": 1, "ok": true, "publicKey": "age1…" }`.
+
 ## Knowing when something changed
 
 Start `zepher key watch` while the panel is open. It prints one JSON line at a time:
@@ -140,7 +144,7 @@ With `--json`, errors are on stdout, and stderr is empty:
 | Case | How you notice | Show |
 |---|---|---|
 | Missing | The program cannot be started, or exit 127 | "Keys unavailable. Zepher is not installed." |
-| Too old | Exit 1, nothing on stdout | "Keys unavailable. Update Zepher." |
+| Too old (before 0.4.0) | Exit 1, nothing on stdout | "Keys unavailable. Update Zepher." |
 | Slow | No answer after 2 seconds: stop it | "Keys unavailable. Zepher did not answer." and a retry button |
 | Crashed | Ended by a signal | "Keys unavailable." and a retry button |
 | Bad or no JSON | Parsing fails, even with exit 0 | "Keys unavailable." and a retry button |

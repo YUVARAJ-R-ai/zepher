@@ -60,6 +60,7 @@ case $command in
       keyring_unavailable) fail keyring_unavailable "The login keyring did not answer. Log in to your desktop (or start the keyring) and try again." 11 ;;
     esac
     say "{\"version\":1,\"ok\":true,\"name\":\"$3\"}" ;;
+  "key id") say '{"version":1,"ok":true,"publicKey":"age1madeupmadeupmadeupmadeupmadeupmadeupmadeupmadeupmadeup00"}' ;;
   "key setup") say '{"version":1,"ok":true,"created":true,"holder":"linux-keyring"}' ;;
   *) fail usage "There is no such key command. See: zepher key --help" 2 ;;
 esac

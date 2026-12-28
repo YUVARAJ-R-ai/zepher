@@ -20,7 +20,7 @@ Zepher should keep global and project keys, on Linux, macOS and Windows, set up 
 Six small packages and Node 20.19 or newer.
 
 ## Consequences
-- One key per person or agent fits without a new format: age can lock a value for several recipients. Not built; needs the owner's OK.
+- One key per person: a team vault gets a random password, locked with age for every member in `.zepher/vault-access.json`. Removing a member makes a new password; the others do nothing. Agents on one computer run as the same user, so separate keys would not hold them back; per-key rules cover them.
 - `zepher key` and `zepher run` are a separate bundle, which keeps them fast and the rest independent of them.
 
 ## Date

@@ -46,6 +46,11 @@ function readVaultYaml(filePath: string): any {
   return parsed;
 }
 
+/** Exists when the vault is opened with personal keys instead of a shared password. */
+export function getVaultAccessPath(projectRoot: string): string {
+  return path.join(projectRoot, ZEPHER_DIR, 'vault-access.json');
+}
+
 export function loadVaultConfig(projectRoot: string): VaultConfig {
   const parsed = readVaultYaml(getVaultConfigPath(projectRoot));
   return {
